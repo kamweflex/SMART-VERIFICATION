@@ -318,7 +318,7 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#0D5C2F]">Megadata4u VTU</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#0D5C2F]">Smart Verify VTU</p>
           <h2 className="mt-1 font-display text-2xl font-bold text-[#083D1F] sm:text-3xl">Data, airtime &amp; bill payments</h2>
           <p className="mt-1 text-sm text-slate-600">Instant top-ups funded directly from your SmartVerify wallet.</p>
         </div>
