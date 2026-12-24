@@ -67,7 +67,7 @@ import type {
 
 type CustomerTab =
   | 'overview'
-  | 'vtugate'
+  | 'megadata4u'
   | 'nin-verify'
   | 'nin-validation'
   | 'nin-personalisation'
@@ -998,7 +998,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
   const navItems: Array<{ id: CustomerTab; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: 'vtugate', label: 'VTUGate Services', icon: <Smartphone className="w-4 h-4" /> },
+    { id: 'megadata4u', label: 'Megadata4u VTU', icon: <Smartphone className="w-4 h-4" /> },
     { id: 'nin-verify', label: 'NIN Verification', icon: <IdCard className="w-4 h-4" /> },
     { id: 'nin-validation', label: 'NIN Validation', icon: <SearchCheck className="w-4 h-4" /> },
     { id: 'nin-personalisation', label: 'Personalization', icon: <FileBadge2 className="w-4 h-4" /> },
@@ -1573,14 +1573,14 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
             </div>
           )}
 
-          {/* ===================== TAB: VTUGATE CUSTOMER SERVICES ===================== */}
-          {tab === 'vtugate' && (
+          {/* ===================== TAB: MEGADATA4U CUSTOMER SERVICES ===================== */}
+          {tab === 'megadata4u' && (
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#0D5C2F]">VTUGate</p>
-                  <h2 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-[#083D1F]">Airtime, data &amp; digital services</h2>
-                  <p className="mt-2 max-w-2xl text-sm text-slate-600">Access mobile top-ups and other everyday digital services from your SmartVerify account.</p>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#0D5C2F]">Megadata4u</p>
+                  <h2 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-[#083D1F]">Data, airtime &amp; bill payments</h2>
+                  <p className="mt-2 max-w-2xl text-sm text-slate-600">Access automated mobile data, airtime, utility bills, and exam PINs from your SmartVerify account.</p>
                 </div>
                 <button type="button" onClick={() => setTab('wallet')} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0D5C2F] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#083D1F]">
                   <Wallet className="h-4 w-4" /> View wallet
@@ -1591,38 +1591,34 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 <div className="flex items-start gap-3">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-[#0D5C2F]"><ShieldCheck className="h-5 w-5" /></div>
                   <div>
-                    <p className="text-sm font-bold text-[#083D1F]">Secure service access</p>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-600">Your SmartVerify wallet and Paystack funding remain separate and protected. VTUGate purchases will only be enabled after each service is connected and its price and transaction checks are verified.</p>
+                    <p className="text-sm font-bold text-[#083D1F]">Secure service rollout</p>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">Your SmartVerify wallet and Paystack funding remain separate and protected. Megadata4u purchases will be enabled once the exact Developer&apos;s API endpoints, pricing, and transaction status checks are verified.</p>
                   </div>
                 </div>
               </div>
 
               <div>
                 <div className="mb-3 flex items-center justify-between gap-3">
-                  <h3 className="font-display text-base font-bold text-[#083D1F]">Available service categories</h3>
-                  <span className="rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-800">Setup in progress</span>
+                  <h3 className="font-display text-base font-bold text-[#083D1F]">Planned service categories</h3>
+                  <span className="text-xs font-semibold text-amber-800">Setup in progress</span>
                 </div>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
                   {([
-                    { label: 'Airtime', detail: 'MTN · Airtel · Glo · 9mobile', icon: <Smartphone className="h-5 w-5" /> },
-                    { label: 'Bulk Airtime', detail: 'Multiple recipients', icon: <Package className="h-5 w-5" /> },
-                    { label: 'Data Bundles', detail: 'Browse data plans', icon: <Globe className="h-5 w-5" /> },
-                    { label: 'Cable TV', detail: 'TV subscriptions', icon: <Tv className="h-5 w-5" /> },
-                    { label: 'Electricity', detail: 'Utility payments', icon: <Zap className="h-5 w-5" /> },
-                    { label: 'Education PINs', detail: 'Exam and education tokens', icon: <GraduationCap className="h-5 w-5" /> },
-                    { label: 'SMS', detail: 'Messaging services', icon: <MessageSquare className="h-5 w-5" /> },
-                    { label: 'International Airtime', detail: 'Top up abroad', icon: <Globe className="h-5 w-5" /> },
-                    { label: 'Sell Gift Cards', detail: 'Gift card exchange', icon: <Gift className="h-5 w-5" /> },
-                    { label: 'Gift Card Balance', detail: 'Check card value', icon: <CreditCard className="h-5 w-5" /> },
-                    { label: 'Transaction History', detail: 'View service activity', icon: <History className="h-5 w-5" /> },
-                    { label: 'Bulk Batches', detail: 'Manage batch requests', icon: <ClipboardList className="h-5 w-5" /> },
+                    { label: 'Data Bundles', detail: 'MTN · Airtel · Glo · 9mobile', icon: <Globe className="h-5 w-5" /> },
+                    { label: 'Airtime Top-up', detail: 'Instant mobile recharge', icon: <Smartphone className="h-5 w-5" /> },
+                    { label: 'Cable TV', detail: 'DStv · GOtv · Startimes', icon: <Tv className="h-5 w-5" /> },
+                    { label: 'Electricity', detail: 'DisCo utility payments', icon: <Zap className="h-5 w-5" /> },
+                    { label: 'Result Checker PINs', detail: 'WAEC · NECO · NABTEB', icon: <GraduationCap className="h-5 w-5" /> },
+                    { label: 'Bulk SMS', detail: 'Automated messaging', icon: <MessageSquare className="h-5 w-5" /> },
+                    { label: 'Recharge Card Printing', detail: 'Reseller airtime e-PINs', icon: <CreditCard className="h-5 w-5" /> },
+                    { label: 'Transaction History', detail: 'Orders & status checks', icon: <ClipboardList className="h-5 w-5" /> },
                   ] as const).map((item) => (
                     <div key={item.label} className="flex min-h-[142px] flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
                       <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF6F1] text-[#0D5C2F]">{item.icon}</span>
                       <p className="text-sm font-bold text-[#083D1F]">{item.label}</p>
                       <p className="mt-1 text-[11px] text-slate-500">{item.detail}</p>
                       <div className="mt-auto pt-3">
-                        <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-600">Coming soon</span>
+                        <span className="text-[11px] font-semibold text-slate-500">Coming soon</span>
                       </div>
                     </div>
                   ))}
@@ -1632,9 +1628,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
               <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
                 <div className="flex items-center gap-2">
                   <History className="h-4 w-4 text-[#0D5C2F]" />
-                  <h3 className="text-sm font-bold text-[#083D1F]">VTUGate transaction history</h3>
+                  <h3 className="text-sm font-bold text-[#083D1F]">Megadata4u transaction history</h3>
                 </div>
-                <p className="mt-2 text-xs leading-relaxed text-slate-600">Your VTUGate transaction records will appear here once the history service is connected. No purchases or wallet deductions can be made from this page yet.</p>
+                <p className="mt-2 text-xs leading-relaxed text-slate-600">Your Megadata4u transaction records will appear here once the live API connection is activated. No purchases or wallet deductions can be made from this page yet.</p>
               </div>
             </div>
           )}
@@ -3159,7 +3155,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-5 h-16">
           {([
             { id: 'overview', label: 'Home', icon: <LayoutDashboard className="w-5 h-5" /> },
-            { id: 'vtugate', label: 'VTU', icon: <Smartphone className="w-5 h-5" /> },
+            { id: 'megadata4u', label: 'VTU', icon: <Smartphone className="w-5 h-5" /> },
             { id: 'nin-verify', label: 'Verify', icon: <IdCard className="w-5 h-5" /> },
             { id: 'wallet', label: 'Wallet', icon: <Wallet className="w-5 h-5" /> },
             { id: 'account', label: 'Account', icon: <User className="w-5 h-5" /> },

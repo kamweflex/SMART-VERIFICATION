@@ -26,7 +26,7 @@ import {
 } from 'recharts';
 import { BrandMark } from '../components/BrandMark.tsx';
 import { StatusText } from '../components/StatusText.tsx';
-import { VtugateAdminPanel } from '../components/VtugateAdminPanel.tsx';
+import { Megadata4uAdminPanel } from '../components/Megadata4uAdminPanel.tsx';
 import { apiRequest, downloadAuthenticatedFile, formatDateTime, formatNaira } from '../lib/api.ts';
 import type {
   ApiConfigSummary,
@@ -57,7 +57,7 @@ const MAPPABLE_OPERATIONS: Array<{ key: string; label: string; hint: string }> =
   { key: 'slips.download', label: 'Slips Download (GET)', hint: 'e.g. /slips/download' },
 ];
 
-type AdminTab = 'overview' | 'customers' | 'verifications' | 'pricing' | 'api' | 'finance' | 'logs' | 'vtugate';
+type AdminTab = 'overview' | 'customers' | 'verifications' | 'pricing' | 'api' | 'finance' | 'logs' | 'megadata4u';
 
 interface AdminConsoleProps {
   user: UserProfile;
@@ -454,7 +454,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     { id: 'verifications', label: 'Verifications', icon: <FileSearch className="w-4 h-4" /> },
     { id: 'pricing', label: 'Services & Pricing', icon: <SlidersHorizontal className="w-4 h-4" /> },
     { id: 'api', label: 'API Management', icon: <KeyRound className="w-4 h-4" /> },
-    { id: 'vtugate', label: 'VTUGate Services', icon: <Activity className="w-4 h-4" /> },
+    { id: 'megadata4u', label: 'Megadata4u Services', icon: <Activity className="w-4 h-4" /> },
     { id: 'finance', label: 'Finance & Reports', icon: <Wallet className="w-4 h-4" /> },
     { id: 'logs', label: 'Audit & API Logs', icon: <Activity className="w-4 h-4" /> },
   ];
@@ -552,7 +552,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
             </div>
           )}
 
-          {tab === 'vtugate' && <VtugateAdminPanel />}
+          {tab === 'megadata4u' && <Megadata4uAdminPanel />}
 
           {/* OVERVIEW */}
           {tab === 'overview' && (
