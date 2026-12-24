@@ -1,0 +1,3210 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Bell,
+  Building2,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  Code2,
+  CreditCard,
+  Download,
+  Eye,
+  EyeOff,
+  FileBadge2,
+  FileCheck2,
+  FileText,
+  History,
+  IdCard,
+  Smartphone,
+  Tv,
+  Zap,
+  GraduationCap,
+  MessageSquare,
+  Globe,
+  Gift,
+  Package,
+  KeyRound,
+  LayoutDashboard,
+  Loader2,
+  Lock,
+  LogOut,
+  Menu,
+  MessageCircle,
+  RefreshCw,
+  SearchCheck,
+  ShieldCheck,
+  User,
+  UserCheck,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { BrandMark } from '../components/BrandMark.tsx';
+import { ConsentNoticeModal } from '../components/ConsentNoticeModal.tsx';
+import { DeveloperApiPanel } from '../components/DeveloperApiPanel.tsx';
+import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
+import { ReceiptModal } from '../components/ReceiptModal.tsx';
+import { StatusText } from '../components/StatusText.tsx';
+import {
+  apiRequest,
+  downloadAuthenticatedFile,
+  formatDateTime,
+  formatNaira,
+  generateIdempotencyKey,
+} from '../lib/api.ts';
+import type {
+  NotificationItem,
+  PaymentTransactionItem,
+  ReceiptData,
+  UserProfile,
+  VerificationHistoryItem,
+  VerificationServiceItem,
+  WalletSummary,
+  WalletTransactionItem,
+} from '../lib/types.ts';
+
+type CustomerTab =
+  | 'overview'
+  | 'vtugate'
+  | 'nin-verify'
+  | 'nin-validation'
+  | 'nin-personalisation'
+  | 'ipe-clearance'
+  | 'verify'
+  | 'history'
+  | 'wallet'
+  | 'developer-api'
+  | 'account';
+
+interface CustomerPortalProps {
+  user: UserProfile;
+  services: VerificationServiceItem[];
+  isMockMode: boolean;
+  onRefreshUser: () => Promise<void>;
+  onLogout: () => Promise<void>;
+  onSwitchToAdmin?: () => void;
+  registerBackHandler?: (fn: (() => boolean) | null) => void;
+}
+
+const NIN_METHODS = [
+  { id: 'nin' as const, label: 'NIN Number' },
+  { id: 'phone' as const, label: 'Phone Number' },
+  { id: 'tracking_id' as const, label: 'Tracking ID' },
+  { id: 'demographic' as const, label: 'Demographic Information' },
+];
+
+const NIN_SLIPS = [
+  {
+    id: 'regular' as const,
+    name: 'Regular Slip',
+    priceKobo: 15000,
+    note: 'Includes PDF · Basic NIMC layout',
+  },
+  {
+    id: 'standard' as const,
+    name: 'Standard Slip',
+    priceKobo: 15000,
+    note: 'Includes PDF · Improved front & back A4 layout',
+  },
+  {
+    id: 'premium' as const,
+    name: 'Premium Slip',
+    priceKobo: 15000,
+    note: 'Includes PDF · Card layout with QR format',
+  },
+  {
+    id: 'vnin' as const,
+    name: 'VNIN Slip',
+    priceKobo: 16000,
+    note: 'Includes PDF · Virtual NIN privacy slip',
+  },
+];
+
+const VALIDATION_TYPES = [
+  'No Record Found',
+  'SIM Validation',
+  'vNIN Validation',
+  'Update Records Validation',
+  'Bank Validation',
+  'Modification Validation',
+  'Photographic Error',
+];
+
+type SlipPreviewKind = 'regular' | 'standard' | 'premium' | 'vnin' | 'bvn-standard' | 'bvn-premium';
+
+const SlipPreview: React.FC<{ kind: SlipPreviewKind }> = ({ kind }) => {
+  const isPremium = kind === 'premium' || kind === 'bvn-premium';
+  const isVnin = kind === 'vnin';
+  const isStandard = kind === 'standard' || kind === 'bvn-standard';
+  const title = kind === 'vnin' ? 'VIRTUAL NIN' : kind.startsWith('bvn') ? 'BANK VERIFICATION' : 'NATIONAL IDENTITY';
+  return (
+    <div
+      aria-label={`Illustrative ${kind.replace('-', ' ')} slip preview`}
+      className={`relative mx-auto w-full max-w-[230px] overflow-hidden rounded-lg border border-slate-200 bg-white p-2.5 text-left shadow-sm ${isStandard ? 'min-h-[112px]' : 'min-h-[112px]'}`}
+    >
+      <div className={`-mx-2.5 -mt-2.5 mb-2 flex items-center justify-between px-2.5 py-2 ${isVnin ? 'bg-slate-800' : isPremium ? 'bg-[#0D5C2F]' : 'bg-[#174B36]'}`}>
+        <div className="flex items-center gap-1.5">
+          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/20 text-[8px] font-black text-white">ID</span>
+          <span className="text-[7px] font-bold tracking-[0.12em] text-white">{title}</span>
+        </div>
+        <span className="rounded bg-white/15 px-1.5 py-0.5 text-[6px] font-semibold text-white">SAMPLE</span>
+      </div>
+      <div className="flex gap-2">
+        <div className={`flex h-[52px] w-[40px] shrink-0 items-center justify-center rounded border text-[18px] ${isVnin ? 'border-slate-300 bg-slate-100 text-slate-500' : 'border-emerald-100 bg-emerald-50 text-[#0D5C2F]'}`}>
+          <User className="h-5 w-5" />
+        </div>
+        <div className="min-w-0 flex-1 space-y-1.5 pt-0.5">
+          <div className="h-1.5 w-3/4 rounded bg-slate-300" />
+          <div className="h-1 w-full rounded bg-slate-200" />
+          <div className="h-1 w-4/5 rounded bg-slate-200" />
+          <div className="h-1 w-2/3 rounded bg-slate-200" />
+          <div className="mt-1 h-1.5 w-1/2 rounded bg-emerald-100" />
+        </div>
+        {isPremium && (
+          <div className="grid h-10 w-10 shrink-0 grid-cols-4 gap-px rounded border border-slate-200 bg-white p-1">
+            {Array.from({ length: 16 }, (_, i) => <span key={i} className={`rounded-[1px] ${[0,1,3,4,6,8,9,11,12,14,15].includes(i) ? 'bg-slate-800' : 'bg-slate-100'}`} />)}
+          </div>
+        )}
+      </div>
+      <div className="mt-2 flex items-center justify-between border-t border-dashed border-slate-200 pt-1.5">
+        <div className="h-1 w-1/3 rounded bg-slate-200" />
+        <div className="h-1 w-1/4 rounded bg-slate-200" />
+        <span className="text-[6px] font-semibold uppercase tracking-wide text-slate-400">{isVnin ? 'Privacy format' : isPremium ? 'QR layout' : isStandard ? 'A4 format' : 'Basic format'}</span>
+      </div>
+    </div>
+  );
+};
+
+function formatSlipLabel(slip?: string | null): string {
+  if (!slip) return 'Standard Slip';
+  if (slip === 'vnin') return 'VNIN Slip';
+  return `${slip.charAt(0).toUpperCase()}${slip.slice(1)} Slip`;
+}
+
+function isSlipExpired(retentionExpiresAt?: string | null): boolean {
+  if (!retentionExpiresAt) return false;
+  return new Date(retentionExpiresAt).getTime() < Date.now();
+}
+
+export const CustomerPortal: React.FC<CustomerPortalProps> = ({
+  user,
+  services,
+  isMockMode,
+  onRefreshUser,
+  onLogout,
+  onSwitchToAdmin,
+  registerBackHandler,
+}) => {
+  const [tab, setTabState] = useState<CustomerTab>('overview');
+  const [tabHistory, setTabHistory] = useState<CustomerTab[]>([]);
+  const [downloadingSlipRef, setDownloadingSlipRef] = useState<string | null>(null);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [hideBalance, setHideBalance] = useState(false);
+  const [showConsentModal, setShowConsentModal] = useState(false);
+
+  // History-aware tab switcher so Back always returns where the user came from
+  const setTab = useCallback((next: CustomerTab) => {
+    setTabState((prev) => {
+      if (prev === next) return prev;
+      setTabHistory((hist) => [...hist.slice(-20), prev]);
+      return next;
+    });
+  }, []);
+
+  const [wallet, setWallet] = useState<WalletSummary>({
+    currency: 'NGN',
+    balanceKobo: 0,
+    totalFundedKobo: 0,
+    totalSpentKobo: 0,
+  });
+  const [stats, setStats] = useState({ total: 0, succeeded: 0, failed: 0, pending: 0 });
+  const [recentVerifications, setRecentVerifications] = useState<VerificationHistoryItem[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [history, setHistory] = useState<VerificationHistoryItem[]>([]);
+  const [historyFilter, setHistoryFilter] = useState<'ALL' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
+  const [walletTx, setWalletTx] = useState<WalletTransactionItem[]>([]);
+  const [payments, setPayments] = useState<PaymentTransactionItem[]>([]);
+  const [gatewayMode, setGatewayMode] = useState<'sandbox_test' | 'live_configured'>('sandbox_test');
+  const [gatewayKeyNeedsResave, setGatewayKeyNeedsResave] = useState(false);
+  const [dedicatedAccount, setDedicatedAccount] = useState<{
+    accountName: string | null; accountNumber: string | null; bankName: string | null; status: string; failureReason?: string | null;
+  } | null>(null);
+  const [dvaProviders, setDvaProviders] = useState<Array<{ name: string; slug: string }>>([]);
+  const [dvaBankSlug, setDvaBankSlug] = useState('');
+  const [dvaBvn, setDvaBvn] = useState('');
+  const [dvaLinkedAccount, setDvaLinkedAccount] = useState('');
+  const [dvaBankCode, setDvaBankCode] = useState('');
+  const [dvaConsent, setDvaConsent] = useState(false);
+  const [dvaLoading, setDvaLoading] = useState(false);
+
+
+  const [loadingData, setLoadingData] = useState(false);
+  const [activeReceipt, setActiveReceipt] = useState<ReceiptData | null>(null);
+  const [lastCompletedRef, setLastCompletedRef] = useState<{ reference: string; label: string; isMock?: boolean } | null>(null);
+  const [feedback, setFeedback] = useState<{ kind: 'success' | 'error' | 'warning'; text: string } | null>(null);
+
+  const handleBack = useCallback((): boolean => {
+    if (activeReceipt) {
+      setActiveReceipt(null);
+      return true;
+    }
+    if (showConsentModal) {
+      setShowConsentModal(false);
+      return true;
+    }
+    if (mobileNavOpen) {
+      setMobileNavOpen(false);
+      return true;
+    }
+    if (tabHistory.length > 0) {
+      const prev = tabHistory[tabHistory.length - 1];
+      setTabHistory((h) => h.slice(0, -1));
+      setTabState(prev);
+      return true;
+    }
+    if (tab !== 'overview') {
+      setTabState('overview');
+      return true;
+    }
+    return false;
+  }, [activeReceipt, showConsentModal, mobileNavOpen, tabHistory, tab]);
+
+  useEffect(() => {
+    if (!registerBackHandler) return;
+    registerBackHandler(handleBack);
+    return () => registerBackHandler(null);
+  }, [registerBackHandler, handleBack]);
+
+  // NIN Verification state
+  const [ninMethod, setNinMethod] = useState<'nin' | 'phone' | 'tracking_id' | 'demographic'>('nin');
+  const [ninSlip, setNinSlip] = useState<'regular' | 'standard' | 'premium' | 'vnin'>('regular');
+  const [ninFields, setNinFields] = useState<Record<string, string>>({});
+  const [ninPin, setNinPin] = useState('');
+  const [ninConsent, setNinConsent] = useState(false);
+  const [bvnSlip, setBvnSlip] = useState<'standard' | 'premium'>('standard');
+
+  // NIN Validation state
+  const [validationType, setValidationType] = useState(VALIDATION_TYPES[0]);
+  const [valNin, setValNin] = useState('');
+  const [valPin, setValPin] = useState('');
+  const [valConsent, setValConsent] = useState(false);
+
+  // NIN Personalization state
+  const [persTrackingId, setPersTrackingId] = useState('');
+  const [persPin, setPersPin] = useState('');
+  const [persNoRefundAck, setPersNoRefundAck] = useState(false);
+
+  // IPE Clearance state
+  const [ipeTrackingId, setIpeTrackingId] = useState('');
+  const [ipePin, setIpePin] = useState('');
+  const [ipeNoRefundAck, setIpeNoRefundAck] = useState(false);
+
+  // Generic Service Verification (BVN / CAC / Modifications)
+  const [selectedService, setSelectedService] = useState<VerificationServiceItem | null>(null);
+  const [formFields, setFormFields] = useState<Record<string, string>>({});
+  const [genericPin, setGenericPin] = useState('');
+  const [genericConsent, setGenericConsent] = useState(false);
+
+  const [submittingVerify, setSubmittingVerify] = useState(false);
+
+  // Wallet funding state (Paystack)
+  const [depositAmount, setDepositAmount] = useState('2000');
+  const [fundingLoading, setFundingLoading] = useState(false);
+  const [pendingPaymentRef, setPendingPaymentRef] = useState<string | null>(null);
+  const [paystackCheckoutUrl, setPaystackCheckoutUrl] = useState<string | null>(null);
+
+  // Profile / Security / PIN state
+  const [profileForm, setProfileForm] = useState({
+    fullName: user.fullName,
+    phone: user.phone,
+    companyName: user.companyName,
+    profilePictureDataUrl: user.profilePictureDataUrl || '',
+  });
+  const [pwForm, setPwForm] = useState({ currentPassword: '', newPassword: '' });
+  const [pinForm, setPinForm] = useState({ currentPin: '', currentPassword: '', newPin: '', confirmPin: '' });
+  const [otpInput, setOtpInput] = useState('');
+  const [previewOtp, setPreviewOtp] = useState<string | null>(null);
+  const [previewVerifyUrl, setPreviewVerifyUrl] = useState<string | null>(null);
+
+  const findService = useCallback(
+    (code: string) => services.find((s) => s.code === code) || null,
+    [services],
+  );
+
+  const loadDashboard = useCallback(async () => {
+    setLoadingData(true);
+    try {
+      const data = await apiRequest<{
+        wallet: WalletSummary;
+        stats: typeof stats;
+        recentVerifications: VerificationHistoryItem[];
+        notifications: NotificationItem[];
+      }>('/api/customer/dashboard');
+      setWallet(data.wallet);
+      setStats(data.stats);
+      setRecentVerifications(data.recentVerifications);
+      setNotifications(data.notifications);
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Could not load dashboard.' });
+    } finally {
+      setLoadingData(false);
+    }
+  }, []);
+
+  const loadHistory = useCallback(async () => {
+    try {
+      const data = await apiRequest<{ verifications: VerificationHistoryItem[] }>('/api/customer/verifications');
+      setHistory(data.verifications);
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Could not load history.' });
+    }
+  }, []);
+
+  const loadWallet = useCallback(async () => {
+    try {
+      const data = await apiRequest<{
+        wallet: WalletSummary;
+        transactions: WalletTransactionItem[];
+        payments: PaymentTransactionItem[];
+        dedicatedAccount: { accountName: string | null; accountNumber: string | null; bankName: string | null; status: string; failureReason?: string | null } | null;
+        gateway: { mode: 'sandbox_test' | 'live_configured'; provider: string; keyNeedsResave?: boolean };
+      }>('/api/customer/wallet');
+      setWallet(data.wallet);
+      setWalletTx(data.transactions);
+      setPayments(data.payments);
+      setDedicatedAccount(data.dedicatedAccount || null);
+      if (data.gateway.mode === 'live_configured') {
+        try {
+          const providerData = await apiRequest<{ providers: Array<{ name: string; slug: string }> }>('/api/customer/wallet/dedicated-account/providers');
+          setDvaProviders(providerData.providers);
+          setDvaBankSlug((current) => current || providerData.providers[0]?.slug || '');
+        } catch {
+          setDvaProviders([]);
+        }
+      }
+      setGatewayMode(data.gateway.mode);
+      setGatewayKeyNeedsResave(Boolean(data.gateway.keyNeedsResave));
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Could not load wallet.' });
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDashboard();
+    if (tab === 'history' || tab === 'nin-verify' || tab === 'ipe-clearance' || tab === 'nin-personalisation') {
+      loadHistory();
+    }
+    if (tab === 'wallet') {
+      loadWallet();
+    }
+  }, [tab, loadDashboard, loadHistory, loadWallet]);
+
+  const openReceipt = async (reference: string) => {
+    try {
+      const data = await apiRequest<{ receipt: ReceiptData }>(`/api/customer/verifications/${encodeURIComponent(reference)}`);
+      setActiveReceipt(data.receipt);
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Could not load receipt.' });
+    }
+  };
+
+  const downloadSlip = async (reference: string, format: 'slip' | 'receipt' = 'slip') => {
+    setFeedback(null);
+    setDownloadingSlipRef(reference);
+    try {
+      const qs = format === 'receipt' ? '?format=receipt' : '';
+      const res = await downloadAuthenticatedFile(
+        `/api/customer/verifications/${encodeURIComponent(reference)}/slip${qs}`,
+        `SmartVerify-${reference}-${format}.pdf`,
+      );
+      setFeedback({
+        kind: 'success',
+        text: res.source?.startsWith('provider_pdf')
+          ? `Downloaded official provider/NIMC slip (${res.filename}).`
+          : `Downloaded ${res.filename}.`,
+      });
+    } catch (err) {
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to download official slip PDF right now.',
+      });
+    } finally {
+      setDownloadingSlipRef(null);
+    }
+  };
+
+  const openGenericService = (code: string) => {
+    const svc = findService(code);
+    if (!svc) {
+      setFeedback({
+        kind: 'warning',
+        text: 'This service is not yet enabled by the administrator. Please check back later.',
+      });
+      return;
+    }
+    setSelectedService(svc);
+    setFormFields({});
+    setGenericPin('');
+    setGenericConsent(false);
+    if (!isMockMode && svc.isProviderReady === false) {
+      setFeedback({
+        kind: 'warning',
+        text: `${svc.name} does not have a live Hubbu endpoint path mapped yet. Add it in Admin Console → API Management → Hubbu Service Routing Paths before submitting.`,
+      });
+    } else {
+      setFeedback(null);
+    }
+    setTab('verify');
+  };
+
+  const executeServiceSubmission = async (payload: {
+    serviceCode: string;
+    fields: Record<string, string>;
+    transactionPin: string;
+    slipType?: 'regular' | 'standard' | 'premium' | 'vnin';
+    verificationMethod?: 'nin' | 'phone' | 'tracking_id' | 'demographic' | 'bvn' | 'rc' | 'validation';
+    nonRefundableAccepted?: boolean;
+    consentPurpose?: string;
+    onReset?: () => void;
+  }) => {
+    if (!user.hasTransactionPin) {
+      setFeedback({
+        kind: 'warning',
+        text: 'Please create your 4-digit Transaction PIN in Account & Profile → Change PIN before submitting requests.',
+      });
+      setTab('account');
+      return;
+    }
+
+    if (!/^\d{4}$/.test(payload.transactionPin)) {
+      setFeedback({ kind: 'error', text: 'Enter your 4-digit Transaction PIN.' });
+      return;
+    }
+
+    setFeedback(null);
+    setSubmittingVerify(true);
+    try {
+      const res = await apiRequest<{
+        reference: string;
+        status: string;
+        isMockResult?: boolean;
+        errorMessage?: string;
+        message?: string;
+      }>('/api/customer/verifications', {
+        method: 'POST',
+        body: JSON.stringify({
+          serviceCode: payload.serviceCode,
+          fields: payload.fields,
+          consentAccepted: true,
+          consentPurpose: payload.consentPurpose || 'Data owner authorization confirmed',
+          slipType: payload.slipType,
+          verificationMethod: payload.verificationMethod,
+          nonRefundableAccepted: payload.nonRefundableAccepted || false,
+          transactionPin: payload.transactionPin,
+          idempotencyKey: generateIdempotencyKey('ver'),
+        }),
+      });
+
+      await Promise.all([loadDashboard(), loadHistory()]);
+      payload.onReset?.();
+
+      if (res.status === 'succeeded') {
+        const slipLabel = payload.slipType ? formatSlipLabel(payload.slipType) : 'Verification Slip';
+        setLastCompletedRef({ reference: res.reference, label: slipLabel, isMock: res.isMockResult });
+        setFeedback({
+          kind: 'success',
+          text: `Request completed (Ref ${res.reference}). ${res.isMockResult ? 'Mock test slip preview opened.' : 'Official verification slip preview opened — review and download.'}`,
+        });
+        await openReceipt(res.reference);
+      } else if (res.status === 'needs_reconciliation') {
+        setFeedback({
+          kind: 'warning',
+          text: res.message || res.errorMessage || `Ref ${res.reference} is awaiting confirmation. Check status in History before retrying.`,
+        });
+      }
+    } catch (err) {
+      await Promise.all([loadDashboard(), loadHistory()]);
+      setFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Request failed.',
+      });
+    } finally {
+      setSubmittingVerify(false);
+    }
+  };
+
+  const handleNinVerifySubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ninConsent) {
+      setFeedback({ kind: 'error', text: 'Confirm that you have obtained authorization from the data owner.' });
+      return;
+    }
+    await executeServiceSubmission({
+      serviceCode: 'nin_verify',
+      fields: ninFields,
+      transactionPin: ninPin,
+      slipType: ninSlip,
+      verificationMethod: ninMethod,
+      consentPurpose: 'NIN Verification — Data owner authorization confirmed',
+      onReset: () => {
+        setNinFields({});
+        setNinPin('');
+        setNinConsent(false);
+      },
+    });
+  };
+
+  const handleNinValidationSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!valConsent) {
+      setFeedback({ kind: 'error', text: 'Confirm that you have obtained authorization from the data owner.' });
+      return;
+    }
+    await executeServiceSubmission({
+      serviceCode: 'nin_validation',
+      fields: { nin: valNin, validationType },
+      transactionPin: valPin,
+      verificationMethod: 'validation',
+      consentPurpose: `NIN Validation (${validationType})`,
+      onReset: () => {
+        setValNin('');
+        setValPin('');
+        setValConsent(false);
+      },
+    });
+  };
+
+  const handlePersonalizationSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!persNoRefundAck) {
+      setFeedback({
+        kind: 'error',
+        text: 'Confirm that you understand NIN Personalization is non-refundable.',
+      });
+      return;
+    }
+    await executeServiceSubmission({
+      serviceCode: 'nin_personalisation',
+      fields: { trackingId: persTrackingId },
+      transactionPin: persPin,
+      verificationMethod: 'tracking_id',
+      nonRefundableAccepted: true,
+      consentPurpose: 'NIN Personalization (Non-refundable policy accepted)',
+      onReset: () => {
+        setPersTrackingId('');
+        setPersPin('');
+        setPersNoRefundAck(false);
+      },
+    });
+  };
+
+  const handleIpeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ipeNoRefundAck) {
+      setFeedback({
+        kind: 'error',
+        text: 'Confirm that you understand IPE Clearance fees are non-refundable.',
+      });
+      return;
+    }
+    await executeServiceSubmission({
+      serviceCode: 'ipe_clearance',
+      fields: { trackingId: ipeTrackingId },
+      transactionPin: ipePin,
+      verificationMethod: 'tracking_id',
+      nonRefundableAccepted: true,
+      consentPurpose: 'IPE Clearance (Non-refundable policy accepted)',
+      onReset: () => {
+        setIpeTrackingId('');
+        setIpePin('');
+        setIpeNoRefundAck(false);
+      },
+    });
+  };
+
+  const handleGenericSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedService) return;
+    if (!genericConsent) {
+      setFeedback({ kind: 'error', text: 'Confirm that you have obtained authorization from the data owner.' });
+      return;
+    }
+    await executeServiceSubmission({
+      serviceCode: selectedService.code,
+      fields: formFields,
+      transactionPin: genericPin,
+      verificationMethod: selectedService.category === 'BVN' ? 'bvn' : selectedService.category === 'CAC' ? 'rc' : 'nin',
+      slipType: selectedService.code === 'bvn_verify' ? bvnSlip : undefined,
+      nonRefundableAccepted: selectedService.isRefundable === false,
+      consentPurpose: `${selectedService.name} — Data owner authorization confirmed`,
+      onReset: () => {
+        setFormFields({});
+        setGenericPin('');
+        setGenericConsent(false);
+      },
+    });
+  };
+
+  const handleReconcile = async (reference: string) => {
+    try {
+      const res = await apiRequest<{ message: string }>(`/api/customer/verifications/${encodeURIComponent(reference)}/reconcile`, {
+        method: 'POST',
+      });
+      setFeedback({ kind: 'success', text: res.message });
+      await Promise.all([loadHistory(), loadDashboard()]);
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Reconciliation failed.' });
+    }
+  };
+
+  const handleInitFunding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    setFundingLoading(true);
+    try {
+      const amount = Number(depositAmount);
+      const res = await apiRequest<{
+        payment: PaymentTransactionItem;
+        authorizationUrl?: string | null;
+        message: string;
+        gatewayMode: 'sandbox_test' | 'live_configured';
+      }>('/api/customer/wallet/initialize-funding', {
+        method: 'POST',
+        body: JSON.stringify({ amountNaira: amount }),
+      });
+      setPendingPaymentRef(res.payment.reference);
+      try {
+        sessionStorage.setItem('smartverify_pending_paystack_ref', res.payment.reference);
+      } catch {
+        // Ignore storage errors
+      }
+      setPaystackCheckoutUrl(res.authorizationUrl || null);
+      setFeedback({ kind: 'success', text: res.message });
+      await loadWallet();
+      // Send the customer straight to the hosted Paystack checkout in the same tab.
+      if (res.authorizationUrl) {
+        window.location.assign(res.authorizationUrl);
+      }
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Could not initialize Paystack funding.' });
+    } finally {
+      setFundingLoading(false);
+    }
+  };
+
+  const handleVerifyPaystack = useCallback(
+    async (ref: string, silentIfUnpaid = false) => {
+      setFundingLoading(true);
+      try {
+        const res = await apiRequest<{ message: string; success?: boolean }>('/api/customer/wallet/verify-paystack', {
+          method: 'POST',
+          body: JSON.stringify({ reference: ref }),
+        });
+        setPendingPaymentRef(null);
+        setPaystackCheckoutUrl(null);
+        try {
+          sessionStorage.removeItem('smartverify_pending_paystack_ref');
+        } catch {
+          // Ignore storage errors
+        }
+        setFeedback({ kind: 'success', text: res.message });
+        await Promise.all([loadWallet(), loadDashboard()]);
+      } catch (err) {
+        if (!silentIfUnpaid) {
+          setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Paystack verification failed.' });
+        }
+      } finally {
+        setFundingLoading(false);
+      }
+    },
+    [loadWallet, loadDashboard],
+  );
+
+  const handleReconcilePendingPaystack = useCallback(
+    async (silent = false) => {
+      if (!silent) setFundingLoading(true);
+      try {
+        const res = await apiRequest<{ credited: number; checked: number; message: string; keyNeedsResave?: boolean }>(
+          '/api/customer/wallet/reconcile-pending',
+          { method: 'POST' },
+        );
+        if (res.keyNeedsResave) setGatewayKeyNeedsResave(true);
+        if (res.credited > 0) {
+          setPendingPaymentRef(null);
+          setPaystackCheckoutUrl(null);
+          try {
+            sessionStorage.removeItem('smartverify_pending_paystack_ref');
+          } catch {
+            // Ignore storage errors
+          }
+          setFeedback({ kind: 'success', text: res.message });
+          await Promise.all([loadWallet(), loadDashboard()]);
+        } else if (!silent) {
+          setFeedback({
+            kind: res.keyNeedsResave ? 'warning' : 'success',
+            text: res.message,
+          });
+        }
+      } catch (err) {
+        if (!silent) {
+          setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Unable to check pending deposits.' });
+        }
+      } finally {
+        if (!silent) setFundingLoading(false);
+      }
+    },
+    [loadWallet, loadDashboard],
+  );
+
+  // Auto-detect Paystack redirect callback (?payment_ref=... / ?reference=... / ?trxref=...)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const refFromUrl =
+      params.get('payment_ref') || params.get('reference') || params.get('trxref') || '';
+
+    if (refFromUrl && /^[A-Za-z0-9_-]{5,80}$/.test(refFromUrl)) {
+      setTabState('wallet');
+      params.delete('payment_ref');
+      params.delete('reference');
+      params.delete('trxref');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+      handleVerifyPaystack(refFromUrl);
+      return;
+    }
+
+    try {
+      const savedRef = sessionStorage.getItem('smartverify_pending_paystack_ref');
+      if (savedRef && /^[A-Za-z0-9_-]{5,80}$/.test(savedRef)) {
+        setPendingPaymentRef((prev) => prev || savedRef);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [handleVerifyPaystack]);
+
+  // Automatically re-check pending Paystack deposits when returning to the app tab/window
+  useEffect(() => {
+    if (!pendingPaymentRef && tab !== 'wallet') return;
+    let lastCheck = 0;
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastCheck < 10_000) return;
+      lastCheck = now;
+      if (pendingPaymentRef) {
+        handleVerifyPaystack(pendingPaymentRef, true);
+      } else if (tab === 'wallet' && gatewayMode === 'live_configured') {
+        handleReconcilePendingPaystack(true);
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [pendingPaymentRef, tab, gatewayMode, handleVerifyPaystack, handleReconcilePendingPaystack]);
+
+  // Check any pending Paystack deposits automatically when opening the Wallet tab
+  useEffect(() => {
+    if (tab === 'wallet' && gatewayMode === 'live_configured') {
+      const hasPending = payments.some((p) => p.status === 'pending' && p.gateway === 'paystack');
+      if (hasPending) {
+        handleReconcilePendingPaystack(true);
+      }
+    }
+  }, [tab, gatewayMode, payments.length, handleReconcilePendingPaystack]);
+
+  const handleRequestDedicatedAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dvaConsent) {
+      setFeedback({ kind: 'error', text: 'Please confirm consent before sending your BVN-linked bank details to Paystack.' });
+      return;
+    }
+    if (!/^\d{11}$/.test(dvaBvn) || !/^\d{10}$/.test(dvaLinkedAccount) || !/^\d{3,10}$/.test(dvaBankCode)) {
+      setFeedback({ kind: 'error', text: 'Enter a valid 11-digit BVN, 10-digit linked bank account number and bank code.' });
+      return;
+    }
+    setDvaLoading(true);
+    try {
+      const result = await apiRequest<{ status?: string; message: string; account?: typeof dedicatedAccount }>(
+        '/api/customer/wallet/dedicated-account/request',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            preferredBank: dvaBankSlug,
+            bvn: dvaBvn,
+            accountNumber: dvaLinkedAccount,
+            bankCode: dvaBankCode,
+            consentAccepted: true,
+          }),
+        },
+      );
+      setDvaBvn('');
+      setDvaLinkedAccount('');
+      setDvaBankCode('');
+      setDvaConsent(false);
+      setFeedback({ kind: 'success', text: result.message });
+      await loadWallet();
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Unable to request a dedicated bank account.' });
+    } finally {
+      setDvaLoading(false);
+    }
+  };
+
+  const handleConfirmSandboxPayment = async (ref: string) => {
+    setFundingLoading(true);
+    try {
+      const res = await apiRequest<{ message: string }>('/api/customer/wallet/sandbox-confirm', {
+        method: 'POST',
+        body: JSON.stringify({ reference: ref }),
+      });
+      setPendingPaymentRef(null);
+      setPaystackCheckoutUrl(null);
+      try {
+        sessionStorage.removeItem('smartverify_pending_paystack_ref');
+      } catch {
+        // Ignore storage errors
+      }
+      setFeedback({ kind: 'success', text: res.message });
+      await Promise.all([loadWallet(), loadDashboard()]);
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Confirmation failed.' });
+    } finally {
+      setFundingLoading(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiRequest('/api/auth/profile', {
+        method: 'PATCH',
+        body: JSON.stringify(profileForm),
+      });
+      await onRefreshUser();
+      setFeedback({ kind: 'success', text: 'Profile updated.' });
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Update failed.' });
+    }
+  };
+
+  const handleSavePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!/^\d{4}$/.test(pinForm.newPin)) {
+      setFeedback({ kind: 'error', text: 'New Transaction PIN must be exactly 4 digits.' });
+      return;
+    }
+    if (pinForm.newPin !== pinForm.confirmPin) {
+      setFeedback({ kind: 'error', text: 'New PIN and confirmation do not match.' });
+      return;
+    }
+    try {
+      const res = await apiRequest<{ message: string }>('/api/auth/pin', {
+        method: 'POST',
+        body: JSON.stringify({
+          newPin: pinForm.newPin,
+          currentPin: pinForm.currentPin,
+          currentPassword: pinForm.currentPassword,
+        }),
+      });
+      setPinForm({ currentPin: '', currentPassword: '', newPin: '', confirmPin: '' });
+      await onRefreshUser();
+      setFeedback({ kind: 'success', text: res.message });
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Could not update Transaction PIN.' });
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await apiRequest<{ message: string }>('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify(pwForm),
+      });
+      setPwForm({ currentPassword: '', newPassword: '' });
+      setFeedback({ kind: 'success', text: res.message });
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Password change failed.' });
+    }
+  };
+
+  const handleRequestOtp = async () => {
+    try {
+      const res = await apiRequest<{
+        message: string;
+        delivered?: boolean;
+        previewVerificationCode?: string;
+        previewVerificationUrl?: string;
+      }>('/api/auth/request-verification-code', { method: 'POST' });
+      setPreviewOtp(res.previewVerificationCode || null);
+      setPreviewVerifyUrl(res.previewVerificationUrl || null);
+      setFeedback({
+        kind: res.delivered === false ? 'warning' : 'success',
+        text: res.message,
+      });
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Could not send code.' });
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await apiRequest<{ message: string }>('/api/auth/verify-code', {
+        method: 'POST',
+        body: JSON.stringify({ code: otpInput, channel: 'email' }),
+      });
+      setOtpInput('');
+      setPreviewOtp(null);
+      setPreviewVerifyUrl(null);
+      await onRefreshUser();
+      setFeedback({ kind: 'success', text: res.message });
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Invalid code.' });
+    }
+  };
+
+  const handleMarkNotificationsRead = async () => {
+    await apiRequest('/api/customer/notifications/mark-read', { method: 'POST' });
+    await loadDashboard();
+  };
+
+  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const ninRecent = history.filter((h) => h.serviceCode === 'nin_verify' || h.serviceCategory === 'NIN').slice(0, 15);
+  const ipeRecent = history.filter((h) => h.serviceCode === 'ipe_clearance').slice(0, 15);
+  const persRecent = history.filter((h) => h.serviceCode === 'nin_personalisation').slice(0, 15);
+
+  const filteredHistory = history.filter((h) => {
+    if (historyFilter === 'SLIPS') return h.status === 'succeeded';
+    if (historyFilter === 'PERSONALISATION') return h.serviceCode === 'nin_personalisation';
+    if (historyFilter === 'IPE') return h.serviceCode === 'ipe_clearance';
+    if (historyFilter === 'NIN') return h.serviceCategory === 'NIN';
+    if (historyFilter === 'BVN') return h.serviceCategory === 'BVN';
+    if (historyFilter === 'CAC') return h.serviceCategory === 'CAC';
+    return true;
+  });
+
+  const activeSlipPrice = NIN_SLIPS.find((s) => s.id === ninSlip)?.priceKobo || 15000;
+  const validationService = findService('nin_validation');
+  const personalisationService = findService('nin_personalisation');
+  const ipeService = findService('ipe_clearance');
+
+  const navItems: Array<{ id: CustomerTab; label: string; icon: React.ReactNode }> = [
+    { id: 'overview', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
+    { id: 'vtugate', label: 'VTUGate Services', icon: <Smartphone className="w-4 h-4" /> },
+    { id: 'nin-verify', label: 'NIN Verification', icon: <IdCard className="w-4 h-4" /> },
+    { id: 'nin-validation', label: 'NIN Validation', icon: <SearchCheck className="w-4 h-4" /> },
+    { id: 'nin-personalisation', label: 'Personalization', icon: <FileBadge2 className="w-4 h-4" /> },
+    { id: 'ipe-clearance', label: 'IPE Clearance', icon: <ShieldCheck className="w-4 h-4" /> },
+    { id: 'wallet', label: 'Wallet & Funding', icon: <Wallet className="w-4 h-4" /> },
+    { id: 'history', label: 'History & Slips', icon: <History className="w-4 h-4" /> },
+    { id: 'developer-api', label: 'Developer API', icon: <Code2 className="w-4 h-4" /> },
+    { id: 'account', label: 'Account & PIN', icon: <User className="w-4 h-4" /> },
+  ];
+
+  const pageTitle =
+    tab === 'verify'
+      ? selectedService?.name || 'Service Request'
+      : navItems.find((n) => n.id === tab)?.label || 'Dashboard';
+
+  const SidebarContent = (
+    <div className="flex flex-col h-full bg-[#083D1F] text-white">
+      <div className="h-16 px-5 flex items-center justify-between border-b border-white/10">
+        <BrandMark tone="dark" />
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen(false)}
+          aria-label="Close navigation"
+          className="lg:hidden p-1.5 text-emerald-100 hover:text-white"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      <div className="px-4 py-5 border-b border-white/10">
+        <p className="text-xs text-emerald-200/80">Wallet Balance</p>
+        <p className="mt-1 font-mono text-2xl font-bold text-white tabular-nums">
+          {hideBalance ? '••••••' : formatNaira(wallet.balanceKobo)}
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setTab('wallet');
+            setMobileNavOpen(false);
+          }}
+          className="mt-3 w-full py-2.5 rounded-lg bg-white text-[#0D5C2F] hover:bg-emerald-50 text-xs font-semibold transition-colors"
+        >
+          Fund Wallet
+        </button>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto p-3 space-y-1">
+        {navItems.map((item) => {
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setTab(item.id);
+                setMobileNavOpen(false);
+              }}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors text-left min-h-[42px] ${
+                active ? 'bg-white/15 text-white' : 'text-emerald-100/85 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              {item.icon}
+              <span className="truncate">{item.label}</span>
+            </button>
+          );
+        })}
+        {onSwitchToAdmin && (
+          <button
+            type="button"
+            onClick={onSwitchToAdmin}
+            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-emerald-200 hover:bg-white/10 transition-colors text-left mt-3 border-t border-white/10 pt-3"
+          >
+            <ShieldCheck className="w-4 h-4" />
+            <span>Admin Console</span>
+          </button>
+        )}
+      </nav>
+
+      <div className="p-4 border-t border-white/10 space-y-3">
+        <PWAInstallButton variant="sidebar" />
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <div className="min-w-0">
+            <p className="font-semibold text-white truncate">{user.fullName}</p>
+            <p className="text-emerald-200/80 truncate">{user.email}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onLogout}
+            aria-label="Sign out"
+            className="p-2 rounded-lg text-emerald-200 hover:text-white hover:bg-white/10 shrink-0"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#F3F6F4] flex text-[#0F2318]">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen">{SidebarContent}</aside>
+
+      {/* Mobile Drawer */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="w-72 max-w-[85vw] h-full shadow-2xl">{SidebarContent}</div>
+          <button
+            type="button"
+            aria-label="Close drawer backdrop"
+            onClick={() => setMobileNavOpen(false)}
+            className="flex-1 bg-black/55"
+          />
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="sticky top-0 z-30 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2 min-w-0">
+            {tab !== 'overview' ? (
+              <button
+                type="button"
+                onClick={handleBack}
+                aria-label="Go back"
+                className="inline-flex items-center gap-1 px-2.5 py-2 -ml-2 rounded-lg text-xs font-semibold text-[#0D5C2F] hover:bg-[#EEF6F1] min-h-[40px] shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span className="hidden sm:inline">Back</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(true)}
+                aria-label="Open menu"
+                className="lg:hidden p-2 -ml-2 text-slate-700 hover:text-[#083D1F] min-h-[44px] min-w-[44px] flex items-center justify-center"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+            )}
+            <h1 className="font-display text-lg font-bold text-[#083D1F] truncate">{pageTitle}</h1>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setTab('account')}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 hover:text-[#083D1F] px-2.5 py-2 rounded-lg hover:bg-slate-100 whitespace-nowrap min-h-[40px]"
+            >
+              <Bell className="w-4 h-4" />
+              <span className="tabular-nums">{unreadCount}</span>
+            </button>
+            <div className="hidden sm:block text-right leading-tight">
+              <p className="text-xs font-semibold text-[#083D1F] truncate max-w-[140px]">{user.fullName}</p>
+              <p className="text-[11px] text-slate-500">Customer Account</p>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-6 pb-20 lg:pb-10">
+          {!user.hasTransactionPin && tab !== 'account' && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">
+              <div className="flex items-start gap-2.5">
+                <KeyRound className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                <span>
+                  <span className="font-semibold">Set Your 4-Digit Transaction PIN:</span> Required before submitting any NIN, BVN, Validation, Personalization, or IPE Clearance request.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab('account')}
+                className="px-3.5 py-2 rounded-lg bg-[#0D5C2F] text-white font-semibold whitespace-nowrap self-start sm:self-auto"
+              >
+                Create PIN
+              </button>
+            </div>
+          )}
+
+          {isMockMode && (
+            <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-900">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+              <span>
+                <span className="font-semibold">Test Mode Active:</span> Connect live Hubbu endpoint paths in Admin Console → API Management. Numbers ending in <span className="font-mono font-semibold">9999</span> simulate a failure; <span className="font-mono font-semibold">8888</span> simulate timeout reconciliation.
+              </span>
+            </div>
+          )}
+
+          {feedback && (
+            <div
+              className={`rounded-xl px-4 py-3 text-sm flex items-start justify-between gap-4 border ${
+                feedback.kind === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                  : feedback.kind === 'warning'
+                    ? 'bg-amber-50 border-amber-200 text-amber-950'
+                    : 'bg-red-50 border-red-200 text-red-900'
+              }`}
+            >
+              <span>{feedback.text}</span>
+              <button type="button" onClick={() => setFeedback(null)} className="text-current opacity-60 hover:opacity-100">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {lastCompletedRef && (
+            <div className="rounded-xl bg-[#EEF6F1] border border-[#0D5C2F]/30 px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-[#083D1F]">
+                <p className="font-bold flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-[#0D5C2F]" />
+                  {lastCompletedRef.isMock ? `${lastCompletedRef.label} Ready (Mock)` : `Official ${lastCompletedRef.label} Ready`}
+                </p>
+                <p className="font-mono text-[11px] text-slate-600 mt-0.5">Ref: {lastCompletedRef.reference}</p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => openReceipt(lastCompletedRef.reference)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0D5C2F] hover:bg-[#0A4B26] text-white text-xs font-semibold"
+                >
+                  Preview Official Slip
+                </button>
+                <button
+                  type="button"
+                  disabled={downloadingSlipRef === lastCompletedRef.reference}
+                  onClick={() => downloadSlip(lastCompletedRef.reference, 'slip')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-[#0D5C2F]/40 hover:border-[#0D5C2F] text-xs font-semibold text-[#083D1F] disabled:opacity-60"
+                >
+                  {downloadingSlipRef === lastCompletedRef.reference ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  Download PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLastCompletedRef(null)}
+                  aria-label="Dismiss download banner"
+                  className="p-1 text-slate-500 hover:text-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ===================== TAB: DASHBOARD OVERVIEW ===================== */}
+          {tab === 'overview' && (
+            <div className="space-y-6">
+              {/* Greeting header */}
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#083D1F]">
+                    Welcome back, {user.fullName}
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-600">
+                    {user.lastLoginAt
+                      ? `Last login: ${formatDateTime(user.lastLoginAt)}`
+                      : `Signed in as ${user.email}`}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={loadDashboard}
+                  disabled={loadingData}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#083D1F] self-start min-h-[36px]"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
+                  Refresh Balance
+                </button>
+              </div>
+
+              {/* Hero Wallet Balance Card + Paystack Funding Actions */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                <div className="lg:col-span-8 rounded-2xl bg-[#0D5C2F] text-white p-6 sm:p-7 flex flex-col justify-between gap-6">
+                  <div>
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <p className="text-sm font-medium text-emerald-100">Wallet Balance</p>
+                        <p className="mt-2 font-mono text-3xl sm:text-4xl font-bold tracking-tight tabular-nums">
+                          {hideBalance ? '₦ ••••••' : formatNaira(wallet.balanceKobo)}
+                        </p>
+                        <p className="mt-1 text-xs text-emerald-200/90">User Wallet · Instant Paystack Funding</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setHideBalance((v) => !v)}
+                        aria-label={hideBalance ? 'Show wallet balance' : 'Hide wallet balance'}
+                        className="p-3 rounded-xl bg-white/10 hover:bg-white/20 text-white min-h-[44px] min-w-[44px] flex items-center justify-center"
+                      >
+                        {hideBalance ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
+                      </button>
+                    </div>
+
+                    <div className="mt-5 pt-4 border-t border-white/15 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-emerald-100">
+                      <span>Total Funded: <strong className="font-mono text-white tabular-nums">{hideBalance ? '••••' : formatNaira(wallet.totalFundedKobo)}</strong></span>
+                      <span>Total Spent: <strong className="font-mono text-white tabular-nums">{hideBalance ? '••••' : formatNaira(wallet.totalSpentKobo)}</strong></span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setTab('wallet')}
+                      className="w-full py-3 px-4 rounded-xl bg-white text-[#0D5C2F] hover:bg-emerald-50 text-sm font-semibold transition-colors min-h-[48px]"
+                    >
+                      Fund Wallet
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTab('wallet')}
+                      className="w-full py-3 px-4 rounded-xl bg-white/15 hover:bg-white/25 text-white text-sm font-semibold transition-colors min-h-[48px]"
+                    >
+                      Funding History
+                    </button>
+                  </div>
+                </div>
+
+                {/* Support Card */}
+                <div className="lg:col-span-4 rounded-2xl bg-[#13733B] text-white p-6 flex flex-col justify-between gap-5">
+                  <div className="space-y-2">
+                    <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center">
+                      <MessageCircle className="w-5 h-5 text-emerald-100" />
+                    </div>
+                    <h3 className="font-display text-lg font-bold">Need help?</h3>
+                    <p className="text-sm text-emerald-50/90 leading-relaxed">
+                      Have a question about NIN slips, IPE clearance, or Paystack wallet funding? Reach out to our support desk.
+                    </p>
+                  </div>
+                  <div className="space-y-2 text-xs text-emerald-100">
+                    <p>Email: <span className="font-semibold text-white">support@smartverify.ng</span></p>
+                    <p>
+                      WhatsApp:{' '}
+                      <a
+                        href="https://wa.me/2348137663316"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-semibold text-white underline hover:text-emerald-100"
+                      >
+                        +234 813 766 3316
+                      </a>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setTab('account')}
+                      className="mt-1 inline-flex items-center gap-1.5 text-sm font-semibold text-white hover:underline"
+                    >
+                      View Account &amp; Notifications <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* ALL SERVICES GRID (categorized matching screenshots) */}
+              <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-7 space-y-8">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-lg font-bold text-[#083D1F]">All Services</h3>
+                    <p className="text-xs text-slate-500 mt-0.5">Select any identity service or account tool below.</p>
+                  </div>
+                </div>
+
+                {/* 1. NIMC / NIN Services */}
+                <div className="space-y-3">
+                  <h4 className="font-display text-sm font-semibold text-[#083D1F]">NIMC / NIN Services</h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                    <ServiceTile
+                      icon={<IdCard className="w-5 h-5" />}
+                      label="NIN Verification"
+                      sub="From ₦150"
+                      onClick={() => setTab('nin-verify')}
+                    />
+                    <ServiceTile
+                      icon={<SearchCheck className="w-5 h-5" />}
+                      label="NIN Validation"
+                      sub={validationService ? formatNaira(validationService.priceKobo) : '₦999'}
+                      onClick={() => setTab('nin-validation')}
+                    />
+                    <ServiceTile
+                      icon={<FileCheck2 className="w-5 h-5" />}
+                      label="NIN Modification"
+                      sub="Data update"
+                      onClick={() => openGenericService('nin_modification')}
+                    />
+                    <ServiceTile
+                      icon={<FileBadge2 className="w-5 h-5" />}
+                      label="Personalization"
+                      sub={personalisationService ? formatNaira(personalisationService.priceKobo) : '₦230'}
+                      onClick={() => setTab('nin-personalisation')}
+                    />
+                    <ServiceTile
+                      icon={<ShieldCheck className="w-5 h-5" />}
+                      label="IPE Clearance"
+                      sub={ipeService ? formatNaira(ipeService.priceKobo) : '₦499'}
+                      onClick={() => setTab('ipe-clearance')}
+                    />
+                    <ServiceTile
+                      icon={<ClipboardList className="w-5 h-5" />}
+                      label="Slip History"
+                      sub="Download PDF"
+                      onClick={() => {
+                        setHistoryFilter('NIN');
+                        setTab('history');
+                      }}
+                    />
+                  </div>
+                </div>
+
+                {/* 2. BVN Services */}
+                <div className="space-y-3 pt-4 border-t border-slate-100">
+                  <h4 className="font-display text-sm font-semibold text-[#083D1F]">BVN Services</h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                    <ServiceTile
+                      icon={<UserCheck className="w-5 h-5" />}
+                      label="BVN Verification"
+                      sub="Verify 11-digit BVN"
+                      onClick={() => openGenericService('bvn_verify')}
+                    />
+                    <ServiceTile
+                      icon={<SearchCheck className="w-5 h-5" />}
+                      label="BVN Retrieve"
+                      sub="Lookup BVN"
+                      onClick={() => openGenericService('bvn_retrieval')}
+                    />
+                    <ServiceTile
+                      icon={<FileText className="w-5 h-5" />}
+                      label="BVN Modification"
+                      sub="Record correction"
+                      onClick={() => openGenericService('bvn_modification')}
+                    />
+                    <ServiceTile
+                      icon={<CreditCard className="w-5 h-5" />}
+                      label="BVN Info Match"
+                      sub="Name & DOB check"
+                      onClick={() => openGenericService('bvn_info_match')}
+                    />
+                  </div>
+                </div>
+
+                {/* 3. CAC Services */}
+                <div className="space-y-3 pt-4 border-t border-slate-100">
+                  <h4 className="font-display text-sm font-semibold text-[#083D1F]">CAC Services</h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                    <ServiceTile
+                      icon={<Building2 className="w-5 h-5" />}
+                      label="CAC Verification"
+                      sub="RC / BN Lookup"
+                      onClick={() => openGenericService('cac_verify')}
+                    />
+                  </div>
+                </div>
+
+                {/* 4. Account & Profile */}
+                <div className="space-y-3 pt-4 border-t border-slate-100">
+                  <h4 className="font-display text-sm font-semibold text-[#083D1F]">Account &amp; Profile</h4>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                    <ServiceTile icon={<User className="w-5 h-5" />} label="My Profile" onClick={() => setTab('account')} />
+                    <ServiceTile icon={<Lock className="w-5 h-5" />} label="Change PIN" onClick={() => setTab('account')} />
+                    <ServiceTile icon={<Code2 className="w-5 h-5" />} label="Developer API" onClick={() => setTab('developer-api')} />
+                    <ServiceTile
+                      icon={<History className="w-5 h-5" />}
+                      label="History"
+                      onClick={() => {
+                        setHistoryFilter('ALL');
+                        setTab('history');
+                      }}
+                    />
+                    <ServiceTile
+                      icon={<ClipboardList className="w-5 h-5" />}
+                      label="Personalization History"
+                      onClick={() => {
+                        setHistoryFilter('PERSONALISATION');
+                        setTab('history');
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* KPI Stats Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="rounded-2xl bg-white border border-slate-200 p-5">
+                  <p className="text-xs font-medium text-slate-500">Total Verifications</p>
+                  <p className="mt-2 font-mono text-2xl font-bold text-[#083D1F] tabular-nums">{stats.total}</p>
+                </div>
+                <div className="rounded-2xl bg-white border border-slate-200 p-5">
+                  <p className="text-xs font-medium text-slate-500">Pending Requests</p>
+                  <p className="mt-2 font-mono text-2xl font-bold text-amber-700 tabular-nums">{stats.pending}</p>
+                </div>
+                <div className="rounded-2xl bg-white border border-slate-200 p-5">
+                  <p className="text-xs font-medium text-slate-500">Succeeded</p>
+                  <p className="mt-2 font-mono text-2xl font-bold text-[#0D5C2F] tabular-nums">{stats.succeeded}</p>
+                </div>
+                <div className="rounded-2xl bg-white border border-slate-200 p-5">
+                  <p className="text-xs font-medium text-slate-500">Failed</p>
+                  <p className="mt-2 font-mono text-2xl font-bold text-red-700 tabular-nums">{stats.failed}</p>
+                </div>
+              </div>
+
+              {/* Recent Activity Snapshot */}
+              <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                  <h3 className="font-display text-sm font-bold text-[#083D1F]">Recent Activity</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHistoryFilter('ALL');
+                      setTab('history');
+                    }}
+                    className="text-xs font-semibold text-[#0D5C2F] hover:underline"
+                  >
+                    View all
+                  </button>
+                </div>
+                {recentVerifications.length === 0 ? (
+                  <p className="p-6 text-sm text-slate-500">No requests yet. Fund your wallet and select any service above.</p>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {recentVerifications.slice(0, 8).map((item) => {
+                      const expired = isSlipExpired(item.retentionExpiresAt);
+                      return (
+                        <div
+                          key={item.reference}
+                          className="px-5 py-3.5 hover:bg-[#F3F6F4] flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openReceipt(item.reference)}
+                            className="min-w-0 text-left flex-1"
+                          >
+                            <p className="text-sm font-semibold text-[#083D1F] truncate">
+                              {item.serviceName}
+                              {item.slipType ? ` · ${formatSlipLabel(item.slipType)}` : ''}
+                            </p>
+                            <p className="text-xs font-mono text-slate-500 truncate">
+                              {item.maskedIdentifier} · {formatDateTime(item.createdAt)}
+                            </p>
+                          </button>
+                          <div className="flex items-center gap-3 shrink-0">
+                            {item.status === 'succeeded' && !expired && (
+                              <button
+                                type="button"
+                                disabled={downloadingSlipRef === item.reference}
+                                onClick={() => downloadSlip(item.reference, 'slip')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0D5C2F] hover:bg-[#0A4B26] text-white text-xs font-semibold disabled:opacity-60"
+                              >
+                                {downloadingSlipRef === item.reference ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Download className="w-3 h-3" />
+                                )}
+                                Slip PDF
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => openReceipt(item.reference)}
+                              className="text-right space-y-0.5"
+                            >
+                              <StatusText status={item.status} />
+                              <p className="font-mono text-xs font-semibold text-slate-700 tabular-nums">
+                                {formatNaira(item.amountChargedKobo)}
+                              </p>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ===================== TAB: VTUGATE CUSTOMER SERVICES ===================== */}
+          {tab === 'vtugate' && (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#0D5C2F]">VTUGate</p>
+                  <h2 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-[#083D1F]">Airtime, data &amp; digital services</h2>
+                  <p className="mt-2 max-w-2xl text-sm text-slate-600">Access mobile top-ups and other everyday digital services from your SmartVerify account.</p>
+                </div>
+                <button type="button" onClick={() => setTab('wallet')} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0D5C2F] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#083D1F]">
+                  <Wallet className="h-4 w-4" /> View wallet
+                </button>
+              </div>
+
+              <div className="rounded-2xl border border-emerald-200 bg-[#EEF6F1] p-4 sm:p-5">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-[#0D5C2F]"><ShieldCheck className="h-5 w-5" /></div>
+                  <div>
+                    <p className="text-sm font-bold text-[#083D1F]">Secure service access</p>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">Your SmartVerify wallet and Paystack funding remain separate and protected. VTUGate purchases will only be enabled after each service is connected and its price and transaction checks are verified.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <h3 className="font-display text-base font-bold text-[#083D1F]">Available service categories</h3>
+                  <span className="rounded-full bg-amber-50 px-2.5 py-1 text-[10px] font-bold text-amber-800">Setup in progress</span>
+                </div>
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+                  {([
+                    { label: 'Airtime', detail: 'MTN · Airtel · Glo · 9mobile', icon: <Smartphone className="h-5 w-5" /> },
+                    { label: 'Bulk Airtime', detail: 'Multiple recipients', icon: <Package className="h-5 w-5" /> },
+                    { label: 'Data Bundles', detail: 'Browse data plans', icon: <Globe className="h-5 w-5" /> },
+                    { label: 'Cable TV', detail: 'TV subscriptions', icon: <Tv className="h-5 w-5" /> },
+                    { label: 'Electricity', detail: 'Utility payments', icon: <Zap className="h-5 w-5" /> },
+                    { label: 'Education PINs', detail: 'Exam and education tokens', icon: <GraduationCap className="h-5 w-5" /> },
+                    { label: 'SMS', detail: 'Messaging services', icon: <MessageSquare className="h-5 w-5" /> },
+                    { label: 'International Airtime', detail: 'Top up abroad', icon: <Globe className="h-5 w-5" /> },
+                    { label: 'Sell Gift Cards', detail: 'Gift card exchange', icon: <Gift className="h-5 w-5" /> },
+                    { label: 'Gift Card Balance', detail: 'Check card value', icon: <CreditCard className="h-5 w-5" /> },
+                    { label: 'Transaction History', detail: 'View service activity', icon: <History className="h-5 w-5" /> },
+                    { label: 'Bulk Batches', detail: 'Manage batch requests', icon: <ClipboardList className="h-5 w-5" /> },
+                  ] as const).map((item) => (
+                    <div key={item.label} className="flex min-h-[142px] flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                      <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF6F1] text-[#0D5C2F]">{item.icon}</span>
+                      <p className="text-sm font-bold text-[#083D1F]">{item.label}</p>
+                      <p className="mt-1 text-[11px] text-slate-500">{item.detail}</p>
+                      <div className="mt-auto pt-3">
+                        <span className="inline-flex rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-semibold text-slate-600">Coming soon</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+                <div className="flex items-center gap-2">
+                  <History className="h-4 w-4 text-[#0D5C2F]" />
+                  <h3 className="text-sm font-bold text-[#083D1F]">VTUGate transaction history</h3>
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-slate-600">Your VTUGate transaction records will appear here once the history service is connected. No purchases or wallet deductions can be made from this page yet.</p>
+              </div>
+            </div>
+          )}
+
+          {/* ===================== TAB: NIN VERIFICATION ===================== */}
+          {tab === 'nin-verify' && (
+            <div className="space-y-6">
+              <div className="flex items-center justify-between gap-4">
+                <button
+                  type="button"
+                  onClick={handleBack}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D5C2F] hover:underline"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" /> Back to Dashboard
+                </button>
+                <p className="text-xs text-slate-600">
+                  Balance: <span className="font-mono font-bold text-[#083D1F] tabular-nums">{formatNaira(wallet.balanceKobo)}</span>
+                </p>
+              </div>
+
+              <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-7 space-y-6">
+                <div>
+                  <h2 className="font-display text-2xl font-bold text-[#083D1F]">NIN Verification</h2>
+                  <p className="mt-1 text-sm text-slate-600 max-w-2xl">
+                    Verify a National Identification Number (NIN) using your preferred method. Select a slip type, provide the required details, confirm authorization and enter your 4-digit transaction PIN.
+                  </p>
+                </div>
+
+                {/* Step 1: Method Selector */}
+                <div className="space-y-2.5">
+                  <p className="text-xs font-semibold text-slate-700">1. Choose Verification Method</p>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    {NIN_METHODS.map((m) => {
+                      const active = ninMethod === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => {
+                            setNinMethod(m.id);
+                            if (m.id === 'demographic') setNinSlip('premium');
+                            setNinFields({});
+                          }}
+                          className={`px-3.5 py-3 rounded-xl text-xs font-semibold border transition-colors min-h-[44px] ${
+                            active
+                              ? 'bg-[#0D5C2F] text-white border-[#0D5C2F]'
+                              : 'bg-white text-slate-800 border-slate-200 hover:border-[#0D5C2F]'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Step 2: Slip Type Selector */}
+                <div className="space-y-2.5">
+                  <p className="text-xs font-semibold text-slate-700">2. Select Slip Type</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    {NIN_SLIPS.filter((s) => ninMethod !== 'demographic' || s.id === 'premium').map((s) => {
+                      const active = ninSlip === s.id;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setNinSlip(s.id)}
+                          className={`rounded-xl p-3 border text-left transition-all space-y-2 ${
+                            active
+                              ? 'bg-[#EEF6F1] border-[#0D5C2F] ring-2 ring-[#0D5C2F]/20 shadow-sm'
+                              : 'bg-white border-slate-200 hover:border-[#0D5C2F]/50'
+                          }`}
+                        >
+                          <SlipPreview kind={s.id} />
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="font-display text-sm font-bold text-[#083D1F]">{s.name}</p>
+                            {active && <CheckCircle2 className="h-4 w-4 shrink-0 text-[#0D5C2F]" />}
+                          </div>
+                          <p className="font-mono text-lg font-bold text-[#0D5C2F] tabular-nums">{formatNaira(s.priceKobo)}</p>
+                          <p className="text-[11px] font-medium text-slate-600">{s.note}</p>
+                          <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Illustrative preview · Not an official document</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Step 3: Details & Transaction PIN Form */}
+                <form onSubmit={handleNinVerifySubmit} className="pt-5 border-t border-slate-200 space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {ninMethod === 'nin' && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">NIN Number</label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={11}
+                          inputMode="numeric"
+                          placeholder="Enter 11-digit NIN"
+                          value={ninFields.nin || ''}
+                          onChange={(e) => setNinFields({ nin: e.target.value.replace(/\D/g, '') })}
+                          className="w-full rounded-xl border border-slate-300 px-3.5 py-3 font-mono text-sm focus:border-[#0D5C2F] focus:outline-none focus:ring-2 focus:ring-[#0D5C2F]/15"
+                        />
+                      </div>
+                    )}
+                    {ninMethod === 'phone' && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">Phone Number</label>
+                        <input
+                          type="tel"
+                          required
+                          placeholder="Enter linked phone number"
+                          value={ninFields.phone || ''}
+                          onChange={(e) => setNinFields({ phone: e.target.value.replace(/[^\d]/g, '') })}
+                          className="w-full rounded-xl border border-slate-300 px-3.5 py-3 font-mono text-sm focus:border-[#0D5C2F] focus:outline-none focus:ring-2 focus:ring-[#0D5C2F]/15"
+                        />
+                      </div>
+                    )}
+                    {ninMethod === 'tracking_id' && (
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">Tracking ID</label>
+                        <input
+                          type="text"
+                          required
+                          placeholder="Enter Tracking ID"
+                          value={ninFields.trackingId || ''}
+                          onChange={(e) => setNinFields({ trackingId: e.target.value })}
+                          className="w-full rounded-xl border border-slate-300 px-3.5 py-3 font-mono text-sm focus:border-[#0D5C2F] focus:outline-none focus:ring-2 focus:ring-[#0D5C2F]/15"
+                        />
+                      </div>
+                    )}
+                    {ninMethod === 'demographic' && (
+                      <>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">First Name</label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="First name"
+                            value={ninFields.firstName || ''}
+                            onChange={(e) => setNinFields((p) => ({ ...p, firstName: e.target.value }))}
+                            className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm focus:border-[#0D5C2F] focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">Last Name</label>
+                          <input
+                            type="text"
+                            required
+                            placeholder="Last name"
+                            value={ninFields.lastName || ''}
+                            onChange={(e) => setNinFields((p) => ({ ...p, lastName: e.target.value }))}
+                            className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm focus:border-[#0D5C2F] focus:outline-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">Gender</label>
+                          <select
+                            required
+                            value={ninFields.gender || ''}
+                            onChange={(e) => setNinFields((p) => ({ ...p, gender: e.target.value }))}
+                            className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm focus:border-[#0D5C2F] focus:outline-none"
+                          >
+                            <option value="">Select gender</option>
+                            <option value="MALE">Male</option>
+                            <option value="FEMALE">Female</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">Date of Birth</label>
+                          <input
+                            type="date"
+                            required
+                            value={ninFields.dateOfBirth || ''}
+                            onChange={(e) => setNinFields((p) => ({ ...p, dateOfBirth: e.target.value }))}
+                            className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm focus:border-[#0D5C2F] focus:outline-none"
+                          />
+                        </div>
+                      </>
+                    )}
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">Transaction PIN</label>
+                      <input
+                        type="password"
+                        required
+                        maxLength={4}
+                        inputMode="numeric"
+                        placeholder="Enter 4-digit PIN"
+                        value={ninPin}
+                        onChange={(e) => setNinPin(e.target.value.replace(/\D/g, ''))}
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-3 font-mono text-sm tracking-widest focus:border-[#0D5C2F] focus:outline-none focus:ring-2 focus:ring-[#0D5C2F]/15"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 pt-1">
+                    <label className="flex items-start gap-2.5 text-sm text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={ninConsent}
+                        onChange={(e) => setNinConsent(e.target.checked)}
+                        className="mt-1 h-4 w-4 rounded border-slate-300 text-[#0D5C2F] focus:ring-[#0D5C2F]"
+                      />
+                      <span className="font-medium">I confirm that I have obtained authorization from the data owner.</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowConsentModal(true)}
+                      className="text-xs font-semibold text-[#0D5C2F] underline hover:text-[#083D1F]"
+                    >
+                      View full consent text
+                    </button>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submittingVerify || wallet.balanceKobo < activeSlipPrice}
+                    className="px-6 py-3.5 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white min-h-[48px]"
+                  >
+                    {submittingVerify
+                      ? 'Verifying NIN…'
+                      : wallet.balanceKobo < activeSlipPrice
+                        ? 'Insufficient Balance — Fund Wallet'
+                        : `Verify NIN (${formatNaira(activeSlipPrice)})`}
+                  </button>
+                </form>
+              </div>
+
+              {/* Recent NIN Verifications Table (matching screenshot columns) */}
+              <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+                  <h3 className="font-display text-base font-bold text-[#083D1F]">Recent NIN Verifications</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHistoryFilter('NIN');
+                      setTab('history');
+                    }}
+                    className="px-3.5 py-1.5 rounded-lg bg-slate-600 hover:bg-slate-700 text-xs font-semibold text-white"
+                  >
+                    View All
+                  </button>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                        <th className="py-3 px-4">Slip Type</th>
+                        <th className="py-3 px-4">Status</th>
+                        <th className="py-3 px-4 text-right">Cost (₦)</th>
+                        <th className="py-3 px-4 text-right">Download</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {ninRecent.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="py-8 text-center text-slate-500 text-xs">
+                            No NIN verifications recorded yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        ninRecent.map((row) => {
+                          const expired = isSlipExpired(row.retentionExpiresAt);
+                          return (
+                            <tr key={row.reference} className="hover:bg-[#F3F6F4]">
+                              <td className="py-3 px-4 font-semibold text-[#083D1F] whitespace-nowrap">
+                                {formatSlipLabel(row.slipType)}
+                                <span className="block text-[11px] font-mono font-normal text-slate-500">
+                                  {row.maskedIdentifier}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4">
+                                <StatusText status={row.status} />
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums whitespace-nowrap">
+                                {(row.amountChargedKobo / 100).toFixed(2)}
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                {row.status === 'succeeded' && !expired ? (
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={downloadingSlipRef === row.reference}
+                                      onClick={() => downloadSlip(row.reference, 'slip')}
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-white text-xs font-semibold"
+                                    >
+                                      {downloadingSlipRef === row.reference ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      ) : (
+                                        <Download className="w-3.5 h-3.5" />
+                                      )}
+                                      Slip PDF
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openReceipt(row.reference)}
+                                      className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:border-[#0D5C2F] text-xs font-semibold text-[#083D1F]"
+                                    >
+                                      View
+                                    </button>
+                                  </div>
+                                ) : row.status === 'succeeded' && expired ? (
+                                  <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
+                                    <Clock className="w-3.5 h-3.5" /> Expired
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => openReceipt(row.reference)}
+                                    className="text-xs font-medium text-slate-600 hover:underline"
+                                  >
+                                    Details
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ===================== TAB: NIN VALIDATION ===================== */}
+          {tab === 'nin-validation' && (
+            <div className="space-y-6">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D5C2F] hover:underline"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Dashboard
+              </button>
+
+              <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-7 space-y-6">
+                <div>
+                  <h2 className="font-display text-2xl font-bold text-[#083D1F]">NIN Validation</h2>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Validate an 11-digit NIN for record status, SIM linkage, vNIN, bank updates, or photo errors.
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-blue-50 border border-blue-200 p-4 text-xs text-blue-950 leading-relaxed mb-4">
+                  <strong className="font-semibold">Processing time:</strong> Validation usually takes 24–48 hours.
+                </div>
+
+                <div className="rounded-xl bg-[#EEF6F1] border border-[#C6E0D0] p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-medium text-[#083D1F]">Service Cost</p>
+                    <p className="text-xs text-slate-600 mt-0.5">Cost depends on the selected validation type.</p>
+                  </div>
+                  <p className="font-mono text-2xl font-bold text-[#0D5C2F] tabular-nums">
+                    {formatNaira(validationService?.priceKobo || 99900)}
+                  </p>
+                </div>
+
+                <form onSubmit={handleNinValidationSubmit} className="space-y-5">
+                  <div className="space-y-2.5">
+                    <p className="text-xs font-semibold text-slate-700">Select Validation Type</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {VALIDATION_TYPES.map((vt) => {
+                        const active = validationType === vt;
+                        return (
+                          <button
+                            key={vt}
+                            type="button"
+                            onClick={() => setValidationType(vt)}
+                            className={`px-4 py-3 rounded-xl text-left text-xs font-semibold border transition-colors min-h-[44px] ${
+                              active
+                                ? 'bg-[#0D5C2F] text-white border-[#0D5C2F]'
+                                : 'bg-white text-slate-800 border-slate-200 hover:border-[#0D5C2F]'
+                            }`}
+                          >
+                            {vt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">NIN Number</label>
+                      <input
+                        type="text"
+                        required
+                        maxLength={11}
+                        inputMode="numeric"
+                        placeholder="Enter 11-digit NIN"
+                        value={valNin}
+                        onChange={(e) => setValNin(e.target.value.replace(/\D/g, ''))}
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-3 font-mono text-sm focus:border-[#0D5C2F] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">Transaction PIN</label>
+                      <input
+                        type="password"
+                        required
+                        maxLength={4}
+                        inputMode="numeric"
+                        placeholder="Enter 4-digit PIN"
+                        value={valPin}
+                        onChange={(e) => setValPin(e.target.value.replace(/\D/g, ''))}
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-3 font-mono text-sm tracking-widest focus:border-[#0D5C2F] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="flex items-start gap-2.5 text-sm text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={valConsent}
+                        onChange={(e) => setValConsent(e.target.checked)}
+                        className="mt-1 h-4 w-4 rounded border-slate-300 text-[#0D5C2F] focus:ring-[#0D5C2F]"
+                      />
+                      <span className="font-medium">I confirm that I have obtained authorization from the data owner.</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowConsentModal(true)}
+                      className="text-xs font-semibold text-[#0D5C2F] underline"
+                    >
+                      View full consent text
+                    </button>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={submittingVerify || wallet.balanceKobo < (validationService?.priceKobo || 99900)}
+                    className="px-6 py-3.5 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white min-h-[48px]"
+                  >
+                    {submittingVerify
+                      ? 'Submitting Validation…'
+                      : `Submit Validation (${formatNaira(validationService?.priceKobo || 99900)})`}
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {/* ===================== TAB: NIN PERSONALISATION ===================== */}
+          {tab === 'nin-personalisation' && (
+            <div className="space-y-6">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D5C2F] hover:underline"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Dashboard
+              </button>
+
+              <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-7 space-y-5">
+                <div>
+                  <h2 className="font-display text-2xl font-bold text-[#083D1F]">Personalization</h2>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Use this feature to personalize or correct a Tracking ID when your NIN verification result displays “Invalid NIN”. Enter your Tracking ID below. Service Cost:{' '}
+                    <span className="font-mono font-bold text-[#083D1F] tabular-nums">
+                      {formatNaira(personalisationService?.priceKobo || 23000)}
+                    </span>
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-blue-50 border border-blue-200 p-4 text-xs text-blue-950 leading-relaxed">
+                  <strong className="font-semibold">Processing time:</strong> Personalization requests are usually processed within 24 hours.
+                </div>
+
+                <div className="rounded-xl bg-red-50 border border-red-200 p-4 flex items-start gap-2.5 text-xs text-red-900 leading-relaxed">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-red-700" />
+                  <p>
+                    <strong className="font-semibold">No Refund Policy:</strong> NIN Personalization requests are non-refundable once submitted, including requests that fail or are rejected. Please confirm your Tracking ID before you submit.
+                  </p>
+                </div>
+
+                <form onSubmit={handlePersonalizationSubmit} className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">Tracking ID</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Enter Tracking ID"
+                        value={persTrackingId}
+                        onChange={(e) => setPersTrackingId(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-3 font-mono text-sm focus:border-[#0D5C2F] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">Transaction PIN</label>
+                      <input
+                        type="password"
+                        required
+                        maxLength={4}
+                        inputMode="numeric"
+                        placeholder="Enter 4-digit PIN"
+                        value={persPin}
+                        onChange={(e) => setPersPin(e.target.value.replace(/\D/g, ''))}
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-3 font-mono text-sm tracking-widest focus:border-[#0D5C2F] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="flex items-start gap-2.5 text-sm text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={persNoRefundAck}
+                      onChange={(e) => setPersNoRefundAck(e.target.checked)}
+                      className="mt-1 h-4 w-4 rounded border-slate-300 text-[#0D5C2F] focus:ring-[#0D5C2F]"
+                    />
+                    <span>I understand that this service is non-refundable, even if the request fails or is rejected.</span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={submittingVerify || wallet.balanceKobo < (personalisationService?.priceKobo || 23000)}
+                    className="px-6 py-3.5 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white min-h-[48px]"
+                  >
+                    {submittingVerify ? 'Submitting…' : 'Submit'}
+                  </button>
+                </form>
+              </div>
+
+              <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                  <h3 className="font-display text-base font-bold text-[#083D1F]">Recent Personalization Requests</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHistoryFilter('PERSONALISATION');
+                      setTab('history');
+                    }}
+                    className="text-xs font-semibold text-[#0D5C2F] hover:underline"
+                  >
+                    View All
+                  </button>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                        <th className="py-3 px-4">Date &amp; Time</th>
+                        <th className="py-3 px-4">Tracking ID</th>
+                        <th className="py-3 px-4">Status</th>
+                        <th className="py-3 px-4 text-right">Download</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {persRecent.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="py-6 text-center text-xs text-slate-500">
+                            No personalisation requests submitted yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        persRecent.map((row) => (
+                          <tr key={row.reference} className="hover:bg-[#F3F6F4]">
+                            <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">{formatDateTime(row.createdAt)}</td>
+                            <td className="py-3 px-4 font-mono text-xs text-[#083D1F]">{row.maskedIdentifier}</td>
+                            <td className="py-3 px-4"><StatusText status={row.status} /></td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                disabled={downloadingSlipRef === row.reference}
+                                onClick={() => downloadSlip(row.reference, row.status === 'succeeded' ? 'slip' : 'receipt')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0D5C2F] text-white text-xs font-semibold disabled:opacity-60"
+                              >
+                                <Download className="w-3 h-3" /> PDF
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ===================== TAB: IPE CLEARANCE ===================== */}
+          {tab === 'ipe-clearance' && (
+            <div className="space-y-6">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D5C2F] hover:underline"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Dashboard
+              </button>
+
+              <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-7 space-y-5">
+                <div>
+                  <h2 className="font-display text-2xl font-bold text-[#083D1F]">IPE Clearance</h2>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Submit IPE Clearance using your Tracking ID method. Enter the required details and your transaction PIN.
+                  </p>
+                  <p className="mt-2 text-sm text-slate-700">
+                    Service Cost:{' '}
+                    <span className="font-mono font-bold text-[#083D1F] tabular-nums">
+                      {formatNaira(ipeService?.priceKobo || 49900)}
+                    </span>
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 flex items-start gap-2.5 text-xs text-amber-950 leading-relaxed">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                  <p>
+                    <strong className="font-semibold">Important:</strong> IPE Clearance fees are <strong>non-refundable</strong> if the request fails or is rejected. Please confirm your Tracking ID is correct before submitting.
+                  </p>
+                </div>
+
+                <form onSubmit={handleIpeSubmit} className="space-y-4">
+                  <h3 className="font-display text-base font-bold text-[#083D1F]">Submit IPE Clearance</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">Tracking ID</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Enter Tracking ID"
+                        value={ipeTrackingId}
+                        onChange={(e) => setIpeTrackingId(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-3 font-mono text-sm focus:border-[#0D5C2F] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">Transaction PIN</label>
+                      <input
+                        type="password"
+                        required
+                        maxLength={4}
+                        inputMode="numeric"
+                        placeholder="Enter 4-digit PIN"
+                        value={ipePin}
+                        onChange={(e) => setIpePin(e.target.value.replace(/\D/g, ''))}
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-3 font-mono text-sm tracking-widest focus:border-[#0D5C2F] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="flex items-start gap-2.5 text-sm text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ipeNoRefundAck}
+                      onChange={(e) => setIpeNoRefundAck(e.target.checked)}
+                      className="mt-1 h-4 w-4 rounded border-slate-300 text-[#0D5C2F] focus:ring-[#0D5C2F]"
+                    />
+                    <span>I understand that IPE Clearance fees are non-refundable if this request fails.</span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={submittingVerify || wallet.balanceKobo < (ipeService?.priceKobo || 49900)}
+                    className="px-6 py-3.5 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white min-h-[48px]"
+                  >
+                    {submittingVerify ? 'Submitting…' : 'Submit'}
+                  </button>
+                </form>
+              </div>
+
+              <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                  <h3 className="font-display text-base font-bold text-[#083D1F]">Recent IPE Clearance Requests</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHistoryFilter('IPE');
+                      setTab('history');
+                    }}
+                    className="text-xs font-semibold text-[#0D5C2F] hover:underline"
+                  >
+                    View All
+                  </button>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-[#083D1F]">
+                        <th className="py-3 px-4">Date &amp; Time</th>
+                        <th className="py-3 px-4">Tracking ID</th>
+                        <th className="py-3 px-4">Status</th>
+                        <th className="py-3 px-4 text-right">Download</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {ipeRecent.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="py-6 text-center text-xs text-slate-500">
+                            No IPE Clearance requests submitted yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        ipeRecent.map((row) => (
+                          <tr key={row.reference} className="hover:bg-[#F3F6F4]">
+                            <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">{formatDateTime(row.createdAt)}</td>
+                            <td className="py-3 px-4 font-mono text-xs text-[#083D1F]">{row.maskedIdentifier}</td>
+                            <td className="py-3 px-4"><StatusText status={row.status} /></td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                disabled={downloadingSlipRef === row.reference}
+                                onClick={() => downloadSlip(row.reference, row.status === 'succeeded' ? 'slip' : 'receipt')}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0D5C2F] text-white text-xs font-semibold disabled:opacity-60"
+                              >
+                                <Download className="w-3 h-3" /> PDF
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ===================== TAB: BVN / CAC / MODIFICATIONS ===================== */}
+          {tab === 'verify' && selectedService && (
+            <div className="space-y-6">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D5C2F] hover:underline"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Dashboard
+              </button>
+
+              <form onSubmit={handleGenericSubmit} className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-7 space-y-5 max-w-2xl">
+                <div className="pb-4 border-b border-slate-200 flex items-start justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-medium text-slate-500">{selectedService.category} Service</p>
+                    <h2 className="mt-0.5 font-display text-2xl font-bold text-[#083D1F]">{selectedService.name}</h2>
+                    <p className="mt-1 text-xs text-slate-600">{selectedService.description}</p>
+                  </div>
+                  <p className="font-mono text-xl font-bold text-[#0D5C2F] tabular-nums whitespace-nowrap">
+                    {formatNaira(selectedService.priceKobo)}
+                  </p>
+                </div>
+
+                {selectedService.code === 'bvn_verify' && (
+                  <div className="space-y-2.5">
+                    <label className="block text-xs font-semibold text-slate-700">BVN Slip Type</label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {([
+                        { id: 'standard' as const, label: 'Standard Slip', note: 'Clean standard BVN report layout.' },
+                        { id: 'premium' as const, label: 'Premium Slip', note: 'Enhanced layout with QR-style verification area.' },
+                      ]).map((slip) => {
+                        const active = bvnSlip === slip.id;
+                        return (
+                          <button
+                            key={slip.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setBvnSlip(slip.id)}
+                            className={`rounded-xl border p-3 text-left transition-all space-y-2 ${
+                              active ? 'border-[#0D5C2F] bg-[#EEF6F1] ring-2 ring-[#0D5C2F]/20' : 'border-slate-200 bg-white hover:border-[#0D5C2F]/50'
+                            }`}
+                          >
+                            <SlipPreview kind={slip.id === 'standard' ? 'bvn-standard' : 'bvn-premium'} />
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-bold text-[#083D1F]">{slip.label}</span>
+                              {active && <CheckCircle2 className="h-4 w-4 text-[#0D5C2F]" />}
+                            </div>
+                            <p className="text-[11px] text-slate-600">{slip.note}</p>
+                            <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Illustrative preview · Not an official document</p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {selectedService.inputFieldsJson.map((field) => (
+                  <div key={field.name}>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      {field.label} {field.required && <span className="text-red-600">*</span>}
+                    </label>
+                    <input
+                      type={field.type || 'text'}
+                      required={field.required}
+                      placeholder={field.placeholder}
+                      value={formFields[field.name] || ''}
+                      onChange={(e) => setFormFields((prev) => ({ ...prev, [field.name]: e.target.value }))}
+                      className={`w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm focus:border-[#0D5C2F] focus:outline-none ${
+                        field.sensitive ? 'font-mono tracking-wide' : ''
+                      }`}
+                    />
+                    {field.helpText && <p className="mt-1 text-xs text-slate-500">{field.helpText}</p>}
+                  </div>
+                ))}
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Transaction PIN</label>
+                  <input
+                    type="password"
+                    required
+                    maxLength={4}
+                    inputMode="numeric"
+                    placeholder="Enter 4-digit PIN"
+                    value={genericPin}
+                    onChange={(e) => setGenericPin(e.target.value.replace(/\D/g, ''))}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-3 font-mono text-sm tracking-widest focus:border-[#0D5C2F] focus:outline-none"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <label className="flex items-start gap-2.5 text-sm text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={genericConsent}
+                      onChange={(e) => setGenericConsent(e.target.checked)}
+                      className="mt-1 h-4 w-4 rounded border-slate-300 text-[#0D5C2F] focus:ring-[#0D5C2F]"
+                    />
+                    <span className="font-medium">I confirm that I have obtained authorization from the data owner.</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowConsentModal(true)}
+                    className="text-xs font-semibold text-[#0D5C2F] underline"
+                  >
+                    View full consent text
+                  </button>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submittingVerify || wallet.balanceKobo < selectedService.priceKobo}
+                  className="px-6 py-3.5 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white min-h-[48px]"
+                >
+                  {submittingVerify
+                    ? 'Submitting…'
+                    : wallet.balanceKobo < selectedService.priceKobo
+                      ? 'Insufficient Balance — Fund Wallet'
+                      : `Submit (${formatNaira(selectedService.priceKobo)})`}
+                </button>
+              </form>
+            </div>
+          )}
+
+          {/* ===================== TAB: HISTORY & RECEIPTS ===================== */}
+          {tab === 'history' && (
+            <div className="space-y-4">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D5C2F] hover:underline"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back
+              </button>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
+                  {([
+                    { id: 'ALL', label: 'All History' },
+                    { id: 'SLIPS', label: 'Completed Slips' },
+                    { id: 'NIN', label: 'NIN & Slips' },
+                    { id: 'BVN', label: 'BVN' },
+                    { id: 'CAC', label: 'CAC' },
+                    { id: 'IPE', label: 'IPE Clearance' },
+                    { id: 'PERSONALISATION', label: 'Personalization' },
+                  ] as const).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setHistoryFilter(f.id)}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
+                        historyFilter === f.id ? 'bg-white text-[#083D1F] shadow-sm' : 'text-slate-600 hover:text-[#083D1F]'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                <button type="button" onClick={loadHistory} className="text-xs font-semibold text-[#0D5C2F] hover:underline">
+                  Refresh
+                </button>
+              </div>
+
+              <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-sm">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                        <th className="py-3 px-4">Reference / Date</th>
+                        <th className="py-3 px-4">Service</th>
+                        <th className="py-3 px-4">Masked ID</th>
+                        <th className="py-3 px-4">Status</th>
+                        <th className="py-3 px-4 text-right">Cost (₦)</th>
+                        <th className="py-3 px-4 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredHistory.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-8 px-4 text-center text-slate-500 text-xs">
+                            No records found for this filter.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredHistory.map((row) => (
+                          <tr key={row.reference} className="hover:bg-[#F3F6F4]">
+                            <td className="py-3 px-4 font-mono text-xs text-slate-700 whitespace-nowrap">
+                              {row.reference}
+                              <span className="block text-[11px] font-sans text-slate-500">{formatDateTime(row.createdAt)}</span>
+                            </td>
+                            <td className="py-3 px-4 font-semibold text-[#083D1F] whitespace-nowrap">
+                              {row.serviceName}
+                              {row.slipType && (
+                                <span className="block text-[11px] font-normal text-slate-500">{formatSlipLabel(row.slipType)}</span>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
+                              {row.maskedIdentifier}
+                            </td>
+                            <td className="py-3 px-4"><StatusText status={row.status} /></td>
+                            <td className="py-3 px-4 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap">
+                              {(row.amountChargedKobo / 100).toFixed(2)}
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
+                              {(row.status === 'needs_reconciliation' || row.status === 'processing') && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleReconcile(row.reference)}
+                                  className="text-xs font-semibold text-amber-700 hover:underline"
+                                >
+                                  Check Status
+                                </button>
+                              )}
+                              {row.status === 'succeeded' && !isSlipExpired(row.retentionExpiresAt) ? (
+                                <button
+                                  type="button"
+                                  disabled={downloadingSlipRef === row.reference}
+                                  onClick={() => downloadSlip(row.reference, 'slip')}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0D5C2F] hover:bg-[#0A4B26] text-white text-xs font-semibold disabled:opacity-60"
+                                >
+                                  {downloadingSlipRef === row.reference ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Download className="w-3 h-3" />
+                                  )}
+                                  PDF Slip
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={downloadingSlipRef === row.reference}
+                                  onClick={() => downloadSlip(row.reference, 'receipt')}
+                                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-[#083D1F]"
+                                >
+                                  <Download className="w-3 h-3" />
+                                  Receipt
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openReceipt(row.reference)}
+                                className="text-xs font-semibold text-[#0D5C2F] hover:underline"
+                              >
+                                View
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ===================== TAB: WALLET & FUNDING (PAYSTACK ONLY) ===================== */}
+          {tab === 'wallet' && (
+            <div className="space-y-6">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D5C2F] hover:underline"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back
+              </button>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="rounded-2xl bg-[#0D5C2F] text-white p-5">
+                  <p className="text-xs text-emerald-100">Available Balance</p>
+                  <p className="mt-2 font-mono text-2xl font-bold tabular-nums">{formatNaira(wallet.balanceKobo)}</p>
+                </div>
+                <div className="rounded-2xl bg-white border border-slate-200 p-5">
+                  <p className="text-xs text-slate-500">Total Funded</p>
+                  <p className="mt-2 font-mono text-2xl font-bold text-[#0D5C2F] tabular-nums">{formatNaira(wallet.totalFundedKobo)}</p>
+                </div>
+                <div className="rounded-2xl bg-white border border-slate-200 p-5">
+                  <p className="text-xs text-slate-500">Total Verification Spend</p>
+                  <p className="mt-2 font-mono text-2xl font-bold text-[#083D1F] tabular-nums">{formatNaira(wallet.totalSpentKobo)}</p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-white border border-slate-200 p-6 space-y-4">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[#083D1F]">Dedicated Bank Transfer Account</h2>
+                  <p className="mt-1 text-xs text-slate-600">Request a personal bank account for wallet deposits. Transfer directly from any bank; Smart Verify credits your wallet only after Paystack confirms the transfer.</p>
+                </div>
+                {dedicatedAccount?.status === 'active' && dedicatedAccount.accountNumber ? (
+                  <div className="rounded-xl bg-[#EEF6F1] border border-[#C6E0D0] p-4 space-y-2">
+                    <p className="text-xs font-semibold text-[#083D1F]">Your dedicated transfer account</p>
+                    <p className="text-xs text-slate-600">{dedicatedAccount.bankName || 'Bank'} · {dedicatedAccount.accountName || 'Account name'}</p>
+                    <p className="font-mono text-2xl font-bold tracking-wide text-[#083D1F]">{dedicatedAccount.accountNumber}</p>
+                    <p className="text-[11px] text-slate-600">Use this account number when making a bank transfer. Wallet credit is automatic after successful confirmation.</p>
+                  </div>
+                ) : dedicatedAccount?.status === 'pending' ? (
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900">Your account assignment is pending Paystack confirmation. Refresh this wallet later; do not submit another request.</div>
+                ) : (
+                  <>
+                    {gatewayMode !== 'live_configured' ? (
+                      <p className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900">Dedicated accounts require an enabled live Paystack account. Sandbox mode cannot issue real bank account numbers.</p>
+                    ) : (
+                      <form onSubmit={handleRequestDedicatedAccount} className="space-y-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">Receiving bank for your dedicated account</label>
+                          <select required value={dvaBankSlug} onChange={(e) => setDvaBankSlug(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm">
+                            <option value="">Select available bank</option>
+                            {dvaProviders.map((provider) => <option key={provider.slug} value={provider.slug}>{provider.name}</option>)}
+                          </select>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">BVN</label>
+                            <input required inputMode="numeric" maxLength={11} value={dvaBvn} onChange={(e) => setDvaBvn(e.target.value.replace(/\D/g, '').slice(0, 11))} placeholder="11-digit BVN" className="w-full rounded-xl border border-slate-300 px-3 py-3 font-mono text-sm" />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">Linked bank account number</label>
+                            <input required inputMode="numeric" maxLength={10} value={dvaLinkedAccount} onChange={(e) => setDvaLinkedAccount(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="10-digit account" className="w-full rounded-xl border border-slate-300 px-3 py-3 font-mono text-sm" />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">Bank code</label>
+                            <input required inputMode="numeric" maxLength={10} value={dvaBankCode} onChange={(e) => setDvaBankCode(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="Linked bank code" className="w-full rounded-xl border border-slate-300 px-3 py-3 font-mono text-sm" />
+                          </div>
+                        </div>
+                        <label className="flex items-start gap-2 text-xs text-slate-700">
+                          <input type="checkbox" checked={dvaConsent} onChange={(e) => setDvaConsent(e.target.checked)} className="mt-0.5" />
+                          <span>I authorize Smart Verify to send these details securely to Paystack for identity validation and dedicated-account assignment. Smart Verify will not store my BVN or linked bank-account number.</span>
+                        </label>
+                        <button type="submit" disabled={dvaLoading || !dvaBankSlug} className="px-5 py-3 rounded-xl bg-[#0D5C2F] text-white text-sm font-semibold disabled:opacity-60">
+                          {dvaLoading ? 'Submitting securely…' : 'Request My Bank Account'}
+                        </button>
+                      </form>
+                    )}
+                  </>
+                )}
+                {dedicatedAccount?.status === 'failed' && dedicatedAccount.failureReason && <p className="text-xs text-red-700">{dedicatedAccount.failureReason}</p>}
+              </div>
+
+              <div className="rounded-2xl bg-white border border-slate-200 p-6">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <h2 className="font-display text-lg font-bold text-[#083D1F]">Fund Wallet with Paystack</h2>
+                    <p className="mt-1 text-xs text-slate-600">
+                      Payments are processed exclusively via Paystack ·{' '}
+                      {gatewayKeyNeedsResave
+                        ? 'Paystack Secret Key needs re-saving after server restart.'
+                        : gatewayMode === 'sandbox_test'
+                          ? 'Sandbox mode active until a Paystack Secret Key is saved.'
+                          : 'Live Paystack checkout and automatic server verification active.'}
+                    </p>
+                  </div>
+                  <CreditCard className="w-5 h-5 text-[#0D5C2F]" />
+                </div>
+
+                {gatewayKeyNeedsResave && (
+                  <div className="mt-4 rounded-xl bg-red-50 border border-red-200 p-3.5 text-xs text-red-900">
+                    <p className="font-bold">Paystack Key Needs Re-Saving to Credit Pending Deposits</p>
+                    <p className="mt-1">
+                      Because <span className="font-mono font-semibold">ENCRYPTION_KEY</span> is not set in <strong>Settings → Secrets</strong>, the saved Paystack Secret Key could not be read after the server restarted. Add <span className="font-mono font-semibold">ENCRYPTION_KEY</span> and <span className="font-mono font-semibold">PAYSTACK_SECRET_KEY</span> in <strong>Settings → Secrets</strong> (or re-save the key in Admin Console → API Management), then click <strong>Verify &amp; Credit</strong> on your pending deposit below.
+                    </p>
+                  </div>
+                )}
+
+                <form onSubmit={handleInitFunding} className="mt-5 flex flex-col sm:flex-row gap-3">
+                  <input
+                    type="number"
+                    min={500}
+                    max={5000000}
+                    step={100}
+                    required
+                    value={depositAmount}
+                    onChange={(e) => setDepositAmount(e.target.value)}
+                    placeholder="Amount in NGN (min 500)"
+                    className="flex-1 rounded-xl border border-slate-300 px-3.5 py-3 font-mono text-sm focus:border-[#0D5C2F] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={fundingLoading}
+                    className="px-6 py-3 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white whitespace-nowrap min-h-[48px]"
+                  >
+                    {fundingLoading
+                      ? 'Initializing…'
+                      : gatewayMode === 'live_configured'
+                        ? 'Pay with Paystack'
+                        : 'Initialize Sandbox Deposit'}
+                  </button>
+                </form>
+
+                {pendingPaymentRef && (gatewayMode === 'live_configured' || gatewayKeyNeedsResave) && (
+                  <div className="mt-4 rounded-xl bg-[#EEF6F1] border border-[#C6E0D0] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="text-xs text-[#083D1F]">
+                      <p className="font-semibold">Paystack Deposit Pending: <span className="font-mono">{pendingPaymentRef}</span></p>
+                      <p className="mt-0.5 text-slate-700">After completing payment on Paystack, click Verify &amp; Credit to drop it into your wallet immediately.</p>
+                    </div>
+                    <div className="flex flex-wrap gap-2 shrink-0">
+                      {paystackCheckoutUrl && (
+                        <a
+                          href={paystackCheckoutUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#0D5C2F] text-white text-xs font-semibold"
+                        >
+                          Open Paystack Checkout
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleVerifyPaystack(pendingPaymentRef)}
+                        disabled={fundingLoading}
+                        className="px-4 py-2 rounded-lg bg-[#083D1F] text-white text-xs font-semibold"
+                      >
+                        Verify Payment
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {pendingPaymentRef && gatewayMode === 'sandbox_test' && (
+                  <div className="mt-4 rounded-xl bg-amber-50 border border-amber-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <p className="text-xs text-amber-900">
+                      Pending Sandbox Deposit: <span className="font-mono font-semibold">{pendingPaymentRef}</span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleConfirmSandboxPayment(pendingPaymentRef)}
+                      disabled={fundingLoading}
+                      className="px-4 py-2 rounded-lg bg-[#0D5C2F] text-white text-xs font-semibold whitespace-nowrap"
+                    >
+                      Confirm Sandbox Deposit
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-200">
+                    <h3 className="font-display text-sm font-bold text-[#083D1F]">Wallet Ledger</h3>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                          <th className="py-2.5 px-4">Reference / Description</th>
+                          <th className="py-2.5 px-4 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {walletTx.length === 0 ? (
+                          <tr><td colSpan={2} className="py-6 px-4 text-center text-slate-500">No ledger entries yet.</td></tr>
+                        ) : walletTx.map((tx) => (
+                          <tr key={tx.reference}>
+                            <td className="py-3 px-4">
+                              <p className="font-semibold text-[#083D1F]">{tx.description}</p>
+                              <p className="font-mono text-[11px] text-slate-500">{tx.reference} · {formatDateTime(tx.createdAt)}</p>
+                            </td>
+                            <td className={`py-3 px-4 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${tx.type === 'debit' ? 'text-slate-900' : 'text-[#0D5C2F]'}`}>
+                              {tx.type === 'debit' ? '−' : '+'}{formatNaira(tx.amountKobo)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+                    <h3 className="font-display text-sm font-bold text-[#083D1F]">Funding History</h3>
+                    {payments.some((p) => p.status === 'pending' && p.gateway === 'paystack') && (
+                      <button
+                        type="button"
+                        disabled={fundingLoading}
+                        onClick={() => handleReconcilePendingPaystack(false)}
+                        className="text-xs font-semibold text-[#0D5C2F] hover:underline disabled:opacity-60"
+                      >
+                        Check Pending Deposits
+                      </button>
+                    )}
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                          <th className="py-2.5 px-4">Reference</th>
+                          <th className="py-2.5 px-4">Status</th>
+                          <th className="py-2.5 px-4 text-right">Amount</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {payments.length === 0 ? (
+                          <tr><td colSpan={3} className="py-6 px-4 text-center text-slate-500">No deposits initialized yet.</td></tr>
+                        ) : payments.map((pay) => (
+                          <tr key={pay.reference}>
+                            <td className="py-3 px-4">
+                              <p className="font-mono text-[#083D1F]">{pay.reference}</p>
+                              <p className="text-[11px] text-slate-500 capitalize">{pay.gateway}</p>
+                            </td>
+                            <td className="py-3 px-4">
+                              <StatusText status={pay.status} />
+                              {pay.status === 'pending' && pay.gateway === 'paystack' && (
+                                <button
+                                  type="button"
+                                  disabled={fundingLoading}
+                                  onClick={() => handleVerifyPaystack(pay.reference)}
+                                  className="block mt-1 px-2.5 py-1 rounded-md bg-[#0D5C2F] text-white text-[11px] font-semibold hover:bg-[#0A4B26] disabled:opacity-60"
+                                >
+                                  Verify &amp; Credit
+                                </button>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums whitespace-nowrap">
+                              {formatNaira(pay.amountKobo)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ===================== TAB: ACCOUNT & TRANSACTION PIN ===================== */}
+          {tab === 'account' && (
+            <div className="space-y-4">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D5C2F] hover:underline"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back
+              </button>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Transaction PIN Card */}
+              <form onSubmit={handleSavePin} className="rounded-2xl bg-white border border-slate-200 p-6 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="font-display text-base font-bold text-[#083D1F]">
+                      {user.hasTransactionPin ? 'Change Transaction PIN' : 'Create 4-Digit Transaction PIN'}
+                    </h2>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Required for every NIN, BVN, Validation, Personalization, and IPE Clearance request. Stored securely using scrypt hashing.
+                    </p>
+                  </div>
+                  <KeyRound className="w-5 h-5 text-[#0D5C2F] shrink-0" />
+                </div>
+
+                {user.hasTransactionPin && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Current 4-Digit PIN (or use password below)</label>
+                    <input
+                      type="password"
+                      maxLength={4}
+                      inputMode="numeric"
+                      placeholder="Current PIN"
+                      value={pinForm.currentPin}
+                      onChange={(e) => setPinForm((p) => ({ ...p, currentPin: e.target.value.replace(/\D/g, '') }))}
+                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-sm tracking-widest"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    {user.hasTransactionPin ? 'Account Password (if you forgot current PIN)' : 'Confirm Account Password'}
+                  </label>
+                  <input
+                    type="password"
+                    required={!user.hasTransactionPin}
+                    placeholder="Enter your account password"
+                    value={pinForm.currentPassword}
+                    onChange={(e) => setPinForm((p) => ({ ...p, currentPassword: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">New 4-Digit PIN</label>
+                    <input
+                      type="password"
+                      required
+                      maxLength={4}
+                      inputMode="numeric"
+                      placeholder="••••"
+                      value={pinForm.newPin}
+                      onChange={(e) => setPinForm((p) => ({ ...p, newPin: e.target.value.replace(/\D/g, '') }))}
+                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-sm tracking-widest"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Confirm PIN</label>
+                    <input
+                      type="password"
+                      required
+                      maxLength={4}
+                      inputMode="numeric"
+                      placeholder="••••"
+                      value={pinForm.confirmPin}
+                      onChange={(e) => setPinForm((p) => ({ ...p, confirmPin: e.target.value.replace(/\D/g, '') }))}
+                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 font-mono text-sm tracking-widest"
+                    />
+                  </div>
+                </div>
+
+                <button type="submit" className="px-5 py-2.5 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] text-white text-xs font-semibold min-h-[42px]">
+                  {user.hasTransactionPin ? 'Update Transaction PIN' : 'Save Transaction PIN'}
+                </button>
+              </form>
+
+              {/* Profile Card */}
+              <form onSubmit={handleSaveProfile} className="rounded-2xl bg-white border border-slate-200 p-6 space-y-4">
+                <h2 className="font-display text-base font-bold text-[#083D1F]">My Profile</h2>
+                <div className="flex items-center gap-4">
+                  <div className="h-20 w-20 shrink-0 overflow-hidden rounded-full border-2 border-emerald-100 bg-emerald-50 flex items-center justify-center">
+                    {profileForm.profilePictureDataUrl ? (
+                      <img src={profileForm.profilePictureDataUrl} alt="Profile picture preview" className="h-full w-full object-cover" />
+                    ) : (
+                      <User className="h-8 w-8 text-[#0D5C2F]" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <label className="block text-xs font-semibold text-slate-700">Profile Picture</label>
+                    <input type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 500 * 1024) {
+                        setFeedback({ kind: 'error', text: 'Choose a JPG, PNG, or WebP image under 500 KB.' });
+                        e.target.value = '';
+                        return;
+                      }
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        if (typeof reader.result === 'string') setProfileForm((p) => ({ ...p, profilePictureDataUrl: reader.result as string }));
+                      };
+                      reader.onerror = () => setFeedback({ kind: 'error', text: 'Could not read this image. Please try another file.' });
+                      reader.readAsDataURL(file);
+                    }} className="block w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-emerald-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-[#0D5C2F]" />
+                    <p className="text-[11px] text-slate-500">JPG, PNG, or WebP · Maximum 500 KB</p>
+                    {profileForm.profilePictureDataUrl && <button type="button" onClick={() => setProfileForm((p) => ({ ...p, profilePictureDataUrl: '' }))} className="text-xs font-semibold text-red-700 hover:underline">Remove picture</button>}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={profileForm.fullName}
+                    onChange={(e) => setProfileForm((p) => ({ ...p, fullName: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Phone Number</label>
+                  <input
+                    type="tel"
+                    value={profileForm.phone}
+                    onChange={(e) => setProfileForm((p) => ({ ...p, phone: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Business Name</label>
+                  <input
+                    type="text"
+                    value={profileForm.companyName}
+                    onChange={(e) => setProfileForm((p) => ({ ...p, companyName: e.target.value }))}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+                <button type="submit" className="px-5 py-2.5 rounded-xl bg-[#083D1F] text-white text-xs font-semibold min-h-[42px]">
+                  Save Profile
+                </button>
+              </form>
+
+              {/* Email Verification */}
+              <div className="rounded-2xl bg-white border border-slate-200 p-6 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="font-display text-base font-bold text-[#083D1F]">Email Verification</h2>
+                  {user.emailVerified ? (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0D5C2F]">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Verified
+                    </span>
+                  ) : (
+                    <span className="text-xs font-semibold text-amber-700">Pending</span>
+                  )}
+                </div>
+                {!user.emailVerified && (
+                  <>
+                    <button type="button" onClick={handleRequestOtp} className="text-xs font-semibold text-[#0D5C2F] hover:underline">
+                      Send verification code &amp; link
+                    </button>
+                    {(previewOtp || previewVerifyUrl) && (
+                      <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5 space-y-1.5">
+                        {previewOtp && (
+                          <p>
+                            Preview code (SMTP not configured): <span className="font-mono font-semibold">{previewOtp}</span>
+                          </p>
+                        )}
+                        {previewVerifyUrl && (
+                          <p>
+                            <a
+                              href={previewVerifyUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-semibold text-[#0D5C2F] underline"
+                            >
+                              Click here to verify email directly
+                            </a>
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    <form onSubmit={handleVerifyOtp} className="flex gap-2">
+                      <input
+                        type="text"
+                        maxLength={6}
+                        required
+                        value={otpInput}
+                        onChange={(e) => setOtpInput(e.target.value)}
+                        placeholder="6-digit code"
+                        className="flex-1 rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm"
+                      />
+                      <button type="submit" className="px-4 py-2 rounded-xl bg-[#0D5C2F] text-white text-xs font-semibold">
+                        Verify
+                      </button>
+                    </form>
+                  </>
+                )}
+              </div>
+
+              {/* Password Change */}
+              <form onSubmit={handleChangePassword} className="rounded-2xl bg-white border border-slate-200 p-6 space-y-3">
+                <h2 className="font-display text-base font-bold text-[#083D1F]">Change Password</h2>
+                <input
+                  type="password"
+                  required
+                  placeholder="Current password"
+                  value={pwForm.currentPassword}
+                  onChange={(e) => setPwForm((p) => ({ ...p, currentPassword: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  placeholder="New password (min 8 chars)"
+                  value={pwForm.newPassword}
+                  onChange={(e) => setPwForm((p) => ({ ...p, newPassword: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
+                />
+                <button type="submit" className="px-5 py-2.5 rounded-xl bg-[#083D1F] text-white text-xs font-semibold min-h-[42px]">
+                  Update Password
+                </button>
+              </form>
+
+              {/* Notifications */}
+              <div className="lg:col-span-2 rounded-2xl bg-white border border-slate-200 overflow-hidden">
+                <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                  <h2 className="font-display text-sm font-bold text-[#083D1F]">Notifications ({unreadCount} unread)</h2>
+                  {unreadCount > 0 && (
+                    <button type="button" onClick={handleMarkNotificationsRead} className="text-xs font-semibold text-[#0D5C2F] hover:underline">
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {notifications.length === 0 ? (
+                    <p className="p-6 text-sm text-slate-500">No notifications yet.</p>
+                  ) : notifications.map((n) => (
+                    <div key={n.id} className={`px-5 py-3.5 ${n.isRead ? 'bg-white' : 'bg-[#EEF6F1]/60'}`}>
+                      <div className="flex items-start justify-between gap-4">
+                        <p className="text-sm font-semibold text-[#083D1F]">{n.title}</p>
+                        <span className="text-xs text-slate-500 whitespace-nowrap">{formatDateTime(n.createdAt)}</span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-600">{n.message}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+            </div>
+          )}
+
+          {/* ===================== TAB: DEVELOPER API ===================== */}
+          {tab === 'developer-api' && (
+            <div className="space-y-4">
+              <button
+                type="button"
+                onClick={handleBack}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D5C2F] hover:underline"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back
+              </button>
+              <DeveloperApiPanel />
+            </div>
+          )}
+        </main>
+
+        {/* Compact Mobile Bottom Thumb Navigation */}
+        <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-5 h-16">
+          {([
+            { id: 'overview', label: 'Home', icon: <LayoutDashboard className="w-5 h-5" /> },
+            { id: 'vtugate', label: 'VTU', icon: <Smartphone className="w-5 h-5" /> },
+            { id: 'nin-verify', label: 'Verify', icon: <IdCard className="w-5 h-5" /> },
+            { id: 'wallet', label: 'Wallet', icon: <Wallet className="w-5 h-5" /> },
+            { id: 'account', label: 'Account', icon: <User className="w-5 h-5" /> },
+          ] as const).map((item) => {
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setTab(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold ${
+                  active ? 'text-[#0D5C2F]' : 'text-slate-500'
+                }`}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {activeReceipt && <ReceiptModal receipt={activeReceipt} onClose={() => setActiveReceipt(null)} />}
+      {showConsentModal && <ConsentNoticeModal onClose={() => setShowConsentModal(false)} />}
+    </div>
+  );
+};
+
+interface ServiceTileProps {
+  icon: React.ReactNode;
+  label: string;
+  sub?: string;
+  onClick: () => void;
+}
+
+const ServiceTile: React.FC<ServiceTileProps> = ({ icon, label, sub, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="group rounded-2xl bg-[#F3F6F4] hover:bg-[#EEF6F1] border border-slate-200 hover:border-[#0D5C2F] p-4 flex flex-col items-center justify-center text-center gap-2 transition-colors min-h-[108px]"
+  >
+    <span className="w-10 h-10 rounded-full bg-white border border-slate-200 group-hover:border-[#0D5C2F] flex items-center justify-center text-[#0D5C2F] transition-colors">
+      {icon}
+    </span>
+    <span className="font-display text-xs sm:text-sm font-semibold text-[#083D1F] leading-snug">{label}</span>
+    {sub && <span className="text-[11px] text-slate-500 font-medium">{sub}</span>}
+  </button>
+);

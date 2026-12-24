@@ -1,0 +1,6 @@
+{
+  "name": "SmartVerify",
+  "description": "Nigerian NIN and BVN identity verification platform with wallet billing, receipt generation, admin console, and installable PWA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

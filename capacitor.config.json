@@ -1,0 +1,20 @@
+{
+  "appId": "ng.smartverify.app",
+  "appName": "SmartVerify",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1500,
+      "backgroundColor": "#083D1F",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#0D5C2F"
+    }
+  }
+}
