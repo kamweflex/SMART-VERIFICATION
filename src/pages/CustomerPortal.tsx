@@ -44,6 +44,7 @@ import {
 import { BrandMark } from '../components/BrandMark.tsx';
 import { ConsentNoticeModal } from '../components/ConsentNoticeModal.tsx';
 import { DeveloperApiPanel } from '../components/DeveloperApiPanel.tsx';
+import { CustomerVtuPanel } from '../components/CustomerVtuPanel.tsx';
 import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
 import { ReceiptModal } from '../components/ReceiptModal.tsx';
 import { StatusText } from '../components/StatusText.tsx';
@@ -1575,64 +1576,12 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
           {/* ===================== TAB: MEGADATA4U CUSTOMER SERVICES ===================== */}
           {tab === 'megadata4u' && (
-            <div className="space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#0D5C2F]">Megadata4u</p>
-                  <h2 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-[#083D1F]">Data, airtime &amp; bill payments</h2>
-                  <p className="mt-2 max-w-2xl text-sm text-slate-600">Access automated mobile data, airtime, utility bills, and exam PINs from your SmartVerify account.</p>
-                </div>
-                <button type="button" onClick={() => setTab('wallet')} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0D5C2F] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#083D1F]">
-                  <Wallet className="h-4 w-4" /> View wallet
-                </button>
-              </div>
-
-              <div className="rounded-2xl border border-emerald-200 bg-[#EEF6F1] p-4 sm:p-5">
-                <div className="flex items-start gap-3">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-[#0D5C2F]"><ShieldCheck className="h-5 w-5" /></div>
-                  <div>
-                    <p className="text-sm font-bold text-[#083D1F]">Secure service rollout</p>
-                    <p className="mt-1 text-xs leading-relaxed text-slate-600">Your SmartVerify wallet and Paystack funding remain separate and protected. Megadata4u purchases will be enabled once the exact Developer&apos;s API endpoints, pricing, and transaction status checks are verified.</p>
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-3 flex items-center justify-between gap-3">
-                  <h3 className="font-display text-base font-bold text-[#083D1F]">Planned service categories</h3>
-                  <span className="text-xs font-semibold text-amber-800">Setup in progress</span>
-                </div>
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
-                  {([
-                    { label: 'Data Bundles', detail: 'MTN · Airtel · Glo · 9mobile', icon: <Globe className="h-5 w-5" /> },
-                    { label: 'Airtime Top-up', detail: 'Instant mobile recharge', icon: <Smartphone className="h-5 w-5" /> },
-                    { label: 'Cable TV', detail: 'DStv · GOtv · Startimes', icon: <Tv className="h-5 w-5" /> },
-                    { label: 'Electricity', detail: 'DisCo utility payments', icon: <Zap className="h-5 w-5" /> },
-                    { label: 'Result Checker PINs', detail: 'WAEC · NECO · NABTEB', icon: <GraduationCap className="h-5 w-5" /> },
-                    { label: 'Bulk SMS', detail: 'Automated messaging', icon: <MessageSquare className="h-5 w-5" /> },
-                    { label: 'Recharge Card Printing', detail: 'Reseller airtime e-PINs', icon: <CreditCard className="h-5 w-5" /> },
-                    { label: 'Transaction History', detail: 'Orders & status checks', icon: <ClipboardList className="h-5 w-5" /> },
-                  ] as const).map((item) => (
-                    <div key={item.label} className="flex min-h-[142px] flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                      <span className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-[#EEF6F1] text-[#0D5C2F]">{item.icon}</span>
-                      <p className="text-sm font-bold text-[#083D1F]">{item.label}</p>
-                      <p className="mt-1 text-[11px] text-slate-500">{item.detail}</p>
-                      <div className="mt-auto pt-3">
-                        <span className="text-[11px] font-semibold text-slate-500">Coming soon</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
-                <div className="flex items-center gap-2">
-                  <History className="h-4 w-4 text-[#0D5C2F]" />
-                  <h3 className="text-sm font-bold text-[#083D1F]">Megadata4u transaction history</h3>
-                </div>
-                <p className="mt-2 text-xs leading-relaxed text-slate-600">Your Megadata4u transaction records will appear here once the live API connection is activated. No purchases or wallet deductions can be made from this page yet.</p>
-              </div>
-            </div>
+            <CustomerVtuPanel
+              walletBalanceKobo={wallet.balanceKobo}
+              onGoToWallet={() => setTab('wallet')}
+              onGoToAccount={() => setTab('account')}
+              onBalanceChanged={loadDashboard}
+            />
           )}
 
           {/* ===================== TAB: NIN VERIFICATION ===================== */}

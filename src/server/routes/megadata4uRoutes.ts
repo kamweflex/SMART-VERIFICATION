@@ -1,103 +1,82 @@
 import { Router } from 'express';
 import { requireAdmin } from '../auth.ts';
+import {
+  HISTORY_ENDPOINTS,
+  callMegadata4u,
+  extractAccountSummary,
+  fetchMegadata4uCatalog,
+  isSafeRelativeEndpointPath,
+  readMegadata4uConfig,
+} from '../megadata4uClient.ts';
 
 const router = Router();
 
-const DEFAULT_BASE_URL = 'https://megadata4u.com';
-const REQUEST_TIMEOUT_MS = 15000;
-
-const ALLOWED_AUTH_SCHEMES = new Set(['Token', 'Bearer']);
-const ALLOWED_ENVIRONMENTS = new Set(['sandbox', 'live']);
-
 export const MEGADATA4U_MODULES = [
-  { key: 'data', name: 'Data Bundles', detail: 'MTN, Airtel, Glo and 9mobile data plans', state: 'Awaiting Developer API contract' },
-  { key: 'airtime', name: 'Airtime Top-up', detail: 'Instant mobile recharge across supported networks', state: 'Awaiting Developer API contract' },
-  { key: 'cable', name: 'Cable TV', detail: 'DStv, GOtv and Startimes subscriptions and validation', state: 'Awaiting Developer API contract' },
-  { key: 'electricity', name: 'Electricity', detail: 'DisCo meter validation and token payments', state: 'Awaiting Developer API contract' },
-  { key: 'education', name: 'Result Checker PINs', detail: 'WAEC, NECO, NABTEB and exam PINs', state: 'Awaiting Developer API contract' },
-  { key: 'sms', name: 'Bulk SMS', detail: 'Automated SMS delivery and status tracking', state: 'Awaiting Developer API contract' },
-  { key: 'recharge_card', name: 'Recharge Card Printing', detail: 'Airtime e-PIN generation for resellers', state: 'Awaiting Developer API contract' },
-  { key: 'balance', name: 'Account & Balance Check', detail: 'Read-only provider wallet and profile status', state: 'Awaiting endpoint path confirmation' },
-  { key: 'history', name: 'Transaction History & Status', detail: 'Requery and reconcile provider transactions', state: 'Awaiting endpoint path confirmation' },
+  { key: 'balance', name: 'Account & Balance Check', detail: 'Live provider wallet balance, account type, and status', state: 'Connected (live)' },
+  { key: 'data', name: 'Data Bundles', detail: 'MTN, Airtel, Glo and 9mobile live plans & customer checkout', state: 'Connected (live)' },
+  { key: 'airtime', name: 'Airtime Top-up', detail: 'Instant VTU recharge across all 4 networks', state: 'Connected (live)' },
+  { key: 'cable', name: 'Cable TV', detail: 'DStv, GOtv and Startimes validation & subscription', state: 'Connected (live)' },
+  { key: 'electricity', name: 'Electricity', detail: 'DisCo meter validation & bill payment', state: 'Connected (live)' },
+  { key: 'education', name: 'Result Checker PINs', detail: 'WAEC, NECO and NABTEB instant PIN orders', state: 'Connected (live)' },
+  { key: 'history', name: 'Transaction History', detail: 'Data, airtime, electricity, cable and exam PIN logs', state: 'Connected (live)' },
+  { key: 'recharge_card', name: 'Recharge Card Printing', detail: 'Reseller airtime e-PIN catalog', state: 'Coming soon' },
+  { key: 'sms', name: 'Bulk SMS', detail: 'Automated SMS delivery', state: 'Coming soon' },
 ] as const;
 
-function readConfig() {
-  const apiKey = process.env['MEGADATA4U_API_KEY']?.trim() || '';
-  const rawBaseUrl = (process.env['MEGADATA4U_API_BASE_URL'] || DEFAULT_BASE_URL).trim();
-  const rawAuthScheme = (process.env['MEGADATA4U_AUTH_SCHEME'] || 'Token').trim();
-  const rawEnv = (process.env['MEGADATA4U_ENVIRONMENT'] || 'sandbox').trim().toLowerCase();
+function sanitizeHistoryRows(raw: Record<string, unknown> | null) {
+  if (!raw) return { count: 0, results: [] as Array<Record<string, unknown>> };
+  const resultsRaw = Array.isArray(raw['results']) ? raw['results'] : [];
+  const allowedKeys = [
+    'id',
+    'ident',
+    'plan_network',
+    'network_name',
+    'network',
+    'plan_name',
+    'plan_amount',
+    'amount',
+    'paid_amount',
+    'mobile_number',
+    'phone_number',
+    'smart_card_number',
+    'meter_number',
+    'cablename',
+    'package',
+    'disco_name',
+    'exam_name',
+    'Status',
+    'status',
+    'create_date',
+    'created_at',
+    'api_response',
+  ];
 
-  const authScheme = ALLOWED_AUTH_SCHEMES.has(rawAuthScheme) ? rawAuthScheme : 'Token';
-  const environment = ALLOWED_ENVIRONMENTS.has(rawEnv) ? rawEnv : 'sandbox';
-
-  let validBaseUrl: URL | null = null;
-  let baseUrlError: string | null = null;
-
-  try {
-    const parsed = new URL(rawBaseUrl);
-    if (parsed.protocol !== 'https:') {
-      throw new Error('Megadata4u API base URL must use HTTPS.');
+  const results = resultsRaw.slice(0, 25).map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return {};
+    const src = entry as Record<string, unknown>;
+    const clean: Record<string, unknown> = {};
+    for (const key of allowedKeys) {
+      const value = src[key];
+      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        clean[key] = typeof value === 'string' ? value.slice(0, 180) : value;
+      }
     }
-    const hostname = parsed.hostname.toLowerCase();
-    const isAllowedHost = hostname === 'megadata4u.com' || hostname.endsWith('.megadata4u.com');
-    if (!isAllowedHost) {
-      throw new Error('Megadata4u API base URL must point to megadata4u.com or a megadata4u.com subdomain.');
-    }
-    validBaseUrl = parsed;
-  } catch (err) {
-    baseUrlError = err instanceof Error ? err.message : 'Invalid Megadata4u API base URL.';
-  }
+    return clean;
+  });
 
   return {
-    apiKey,
-    configured: apiKey.length > 0,
-    keyLast4: apiKey.length >= 4 ? apiKey.slice(-4) : null,
-    baseUrl: validBaseUrl ? validBaseUrl.origin : rawBaseUrl,
-    validBaseUrl,
-    baseUrlError,
-    authScheme,
-    environment,
-    accountEndpointPath: (process.env['MEGADATA4U_ACCOUNT_ENDPOINT'] || '').trim(),
+    count: typeof raw['count'] === 'number' ? raw['count'] : results.length,
+    results,
   };
 }
 
-function isSafeRelativeEndpointPath(pathValue: string): boolean {
-  if (!pathValue) return false;
-  if (!pathValue.startsWith('/') || pathValue.startsWith('//')) return false;
-  if (pathValue.includes('..') || pathValue.includes('\\') || pathValue.includes('@')) return false;
-  return true;
-}
-
-function redactSummary(input: unknown): Record<string, unknown> | null {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const source = input as Record<string, unknown>;
-  const safeKeys = [
-    'status',
-    'message',
-    'detail',
-    'balance',
-    'wallet_balance',
-    'username',
-    'email',
-    'full_name',
-    'account_type',
-  ];
-  const output: Record<string, unknown> = {};
-  for (const key of safeKeys) {
-    const val = source[key];
-    if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
-      output[key] = typeof val === 'string' ? val.slice(0, 160) : val;
-    }
-  }
-  return Object.keys(output).length > 0 ? output : null;
-}
-
 router.get('/status', requireAdmin('api_config:manage'), (_req, res) => {
-  const cfg = readConfig();
+  const cfg = readMegadata4uConfig();
   res.json({
     ok: true,
     provider: 'Megadata4u',
     configured: cfg.configured,
+    keyEnvName: cfg.keyEnvName,
     keyLast4: cfg.keyLast4,
     baseUrl: cfg.baseUrl,
     baseUrlValid: Boolean(cfg.validBaseUrl),
@@ -105,108 +84,69 @@ router.get('/status', requireAdmin('api_config:manage'), (_req, res) => {
     authScheme: cfg.authScheme,
     environment: cfg.environment,
     accountEndpointConfigured: isSafeRelativeEndpointPath(cfg.accountEndpointPath),
-    purchasesEnabled: false,
+    accountEndpointPath: cfg.accountEndpointPath,
+    purchasesEnabled: cfg.configured && Boolean(cfg.validBaseUrl),
     modules: MEGADATA4U_MODULES,
   });
 });
 
 router.post('/test-connection', requireAdmin('api_config:manage'), async (_req, res) => {
-  const cfg = readConfig();
-  if (!cfg.configured) {
-    res.status(503).json({
+  const cfg = readMegadata4uConfig();
+  const result = await callMegadata4u(cfg.accountEndpointPath);
+  if (!result.ok || !result.data) {
+    res.status(result.status >= 400 && result.status < 600 ? (result.status === 401 || result.status === 403 ? 502 : result.status) : 502).json({
       ok: false,
-      configured: false,
-      message: 'MEGADATA4U_API_KEY is not configured in server-side Secrets yet.',
+      configured: cfg.configured,
+      providerHttpStatus: result.status,
+      message: result.error || 'Unable to verify Megadata4u connection.',
     });
     return;
   }
 
-  if (!cfg.validBaseUrl) {
-    res.status(400).json({
+  res.json({
+    ok: true,
+    configured: true,
+    providerHttpStatus: result.status,
+    message: 'Megadata4u account connected and verified live.',
+    account: extractAccountSummary(result.data),
+  });
+});
+
+router.get('/catalog', requireAdmin('api_config:manage'), async (req, res) => {
+  const forceRefresh = req.query['refresh'] === '1';
+  const result = await fetchMegadata4uCatalog(forceRefresh);
+  if (!result.ok || !result.catalog) {
+    res.status(502).json({ ok: false, message: result.error || 'Unable to fetch Megadata4u live catalogue.' });
+    return;
+  }
+  res.json({ ok: true, ...result.catalog });
+});
+
+router.get('/history', requireAdmin('api_config:manage'), async (req, res) => {
+  const type = String(req.query['type'] || 'topup').toLowerCase();
+  const path = HISTORY_ENDPOINTS[type];
+  if (!path) {
+    res.status(400).json({ ok: false, message: 'type must be data, topup, billpayment, cablesub or epin.' });
+    return;
+  }
+
+  const result = await callMegadata4u(path);
+  if (!result.ok || !result.data) {
+    res.status(result.status >= 400 && result.status < 600 ? (result.status === 401 || result.status === 403 ? 502 : result.status) : 502).json({
       ok: false,
-      configured: true,
-      message: cfg.baseUrlError || 'Invalid MEGADATA4U_API_BASE_URL.',
+      message: result.error || 'Unable to load Megadata4u transaction history.',
+      providerHttpStatus: result.status,
     });
     return;
   }
 
-  if (!isSafeRelativeEndpointPath(cfg.accountEndpointPath)) {
-    res.status(409).json({
-      ok: false,
-      configured: true,
-      needsEndpointDocs: true,
-      message:
-        'MEGADATA4U_API_KEY is saved, but MEGADATA4U_ACCOUNT_ENDPOINT is not set yet. Confirm the exact read-only balance/profile endpoint path from your Megadata4u Developer API dashboard before testing live requests.',
-    });
-    return;
-  }
-
-  let endpoint: URL;
-  try {
-    endpoint = new URL(cfg.accountEndpointPath, cfg.validBaseUrl);
-    if (endpoint.protocol !== 'https:' || endpoint.origin !== cfg.validBaseUrl.origin) {
-      throw new Error('Invalid endpoint origin.');
-    }
-  } catch {
-    res.status(400).json({
-      ok: false,
-      configured: true,
-      message: 'MEGADATA4U_ACCOUNT_ENDPOINT must be a valid relative path on the configured Megadata4u origin.',
-    });
-    return;
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-  try {
-    const response = await fetch(endpoint, {
-      method: 'GET',
-      redirect: 'manual',
-      headers: {
-        Authorization: `${cfg.authScheme} ${cfg.apiKey}`,
-        Accept: 'application/json',
-      },
-      signal: controller.signal,
-    });
-
-    const contentType = response.headers.get('content-type') || '';
-    const isJson = contentType.includes('application/json');
-    const rawBody = isJson ? await response.json().catch(() => null) : null;
-
-    if (!response.ok) {
-      res.status(502).json({
-        ok: false,
-        configured: true,
-        providerHttpStatus: response.status,
-        message:
-          response.status === 401 || response.status === 403
-            ? 'Megadata4u rejected the API token or auth scheme. Check MEGADATA4U_API_KEY and MEGADATA4U_AUTH_SCHEME.'
-            : `Megadata4u returned HTTP ${response.status} for the configured read-only endpoint.`,
-      });
-      return;
-    }
-
-    res.json({
-      ok: true,
-      configured: true,
-      providerHttpStatus: response.status,
-      message: 'Megadata4u read-only endpoint responded successfully.',
-      summary: redactSummary(rawBody),
-    });
-  } catch (err) {
-    const timedOut = err instanceof Error && err.name === 'AbortError';
-    console.error('Megadata4u connection check failed:', timedOut ? 'timeout' : 'network error');
-    res.status(timedOut ? 504 : 502).json({
-      ok: false,
-      configured: true,
-      message: timedOut
-        ? 'Megadata4u connection check timed out.'
-        : 'Unable to reach Megadata4u right now.',
-    });
-  } finally {
-    clearTimeout(timeout);
-  }
+  const sanitized = sanitizeHistoryRows(result.data);
+  res.json({
+    ok: true,
+    type,
+    count: sanitized.count,
+    transactions: sanitized.results,
+  });
 });
 
 export default router;

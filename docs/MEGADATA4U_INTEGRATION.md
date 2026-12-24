@@ -1,34 +1,30 @@
 # Megadata4u integration guide
 
-Status: VTUGate code and routes have been removed and replaced with the Megadata4u server-side shell. Live purchase calls remain disabled until exact endpoint contracts from your logged-in Megadata4u **Developer's API** dashboard are confirmed.
+Status: **Live customer & admin integration connected.** Customers can buy Data Bundles, Airtime (VTU), Cable TV (GOtv/DStv/Startimes), Electricity (Prepaid/Postpaid), and Exam PINs (WAEC/NECO/NABTEB) directly from their SmartVerify wallet with 4-digit Transaction PIN verification, idempotency protection, atomic wallet locking, and automatic refunds on definitive failed orders.
 
-## Required server-side environment variables
-Configure these strictly in **Settings → Secrets** (never in `VITE_*`, browser code, Android assets, or Git):
+## Server-side environment variables
+Configure strictly in **Settings → Secrets** (never in `VITE_*`, browser code, Android assets, or Git):
 
-- `MEGADATA4U_API_KEY` — your Megadata4u API token
-- `MEGADATA4U_API_BASE_URL` — defaults to `https://megadata4u.com` (must be HTTPS and restricted to `megadata4u.com` or its subdomains)
-- `MEGADATA4U_AUTH_SCHEME` — `Token` (default) or `Bearer`
-- `MEGADATA4U_ACCOUNT_ENDPOINT` — optional relative path (e.g. `/api/user/`) for the read-only connection check
-- `MEGADATA4U_ENVIRONMENT` — `sandbox` (default) or `live`
+- `MEGADATA4U_API_TOKEN` (or `MEGADATA4U_API_KEY`) — your Megadata4u API token
+- `MEGADATA4U_API_BASE_URL` — defaults to `https://megadata4u.com` (HTTPS only, restricted to `megadata4u.com` and subdomains)
+- `MEGADATA4U_AUTH_SCHEME` — `Token` (verified default) or `Bearer`
+- `MEGADATA4U_ACCOUNT_ENDPOINT` — defaults to `/api/user/`
+- `MEGADATA4U_ENVIRONMENT` — `live` (default) or `sandbox`
 
-## Admin endpoints currently active
-- `GET /api/admin/megadata4u/status` (`api_config:manage` required) — reports configuration status without returning the API key.
-- `POST /api/admin/megadata4u/test-connection` (`api_config:manage` required) — performs a read-only GET check against `MEGADATA4U_ACCOUNT_ENDPOINT` with a 15-second timeout and no redirects.
+## Active admin routes (`api_config:manage` required)
+- `GET /api/admin/megadata4u/status`
+- `POST /api/admin/megadata4u/test-connection`
+- `GET /api/admin/megadata4u/catalog`
+- `GET /api/admin/megadata4u/history?type=topup|data|cablesub|billpayment|epin`
 
-## Service contracts to confirm from Developer's API
-Before enabling any money-moving purchase route, confirm exact endpoint paths, HTTP methods, request fields, network/plan IDs, and definitive success/pending/failed response fields for:
+## Active customer routes (`requireAuth` required)
+- `GET /api/customer/vtu/catalog` — live plans/prices (never leaks admin balance/email/token)
+- `GET /api/customer/vtu/validate-iuc` — Cable TV smart card / IUC validation
+- `GET /api/customer/vtu/validate-meter` — Electricity meter validation
+- `POST /api/customer/vtu/purchase` — PIN-verified, idempotent purchase with server-derived pricing and atomic wallet debit/refund
+- `GET /api/customer/vtu/history` — signed-in customer's VTU orders and refunds
 
-- Account / wallet balance check
-- Data bundles (MTN, Airtel, Glo, 9mobile)
-- Airtime top-up
-- Cable TV validation & subscription (DStv, GOtv, Startimes)
-- Electricity meter validation & token payment
-- Result checker / exam PINs
-- Bulk SMS
-- Recharge card printing
-- Transaction status / history / requery
-
-## Protected existing systems
-- SmartVerify customer wallet and ledger
-- Paystack checkout, webhooks, and Dedicated Virtual Accounts
-- Hubbu identity verification integration
+## Safety rules
+- Prices for data plans, cable packages, and exam PINs are always looked up from Megadata4u's live catalog on the server—browser-supplied prices are never trusted.
+- Outbound purchases are never auto-retried; ambiguous network timeouts stay `pending` instead of risking double charges or premature refunds.
+- SmartVerify customer wallet, Paystack deposits, Dedicated Virtual Accounts, and Hubbu identity verification remain intact and separate from the Megadata4u provider wallet.

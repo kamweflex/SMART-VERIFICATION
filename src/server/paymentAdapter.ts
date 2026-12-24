@@ -23,10 +23,11 @@ export async function getPaystackConfig(): Promise<ResolvedPaystackConfig> {
     process.env['PAYSTACK_SECRET_KEY']?.trim() ||
     process.env['PAYMENT_SECRET_KEY']?.trim() ||
     '';
-  const envWebhookSecret =
+  const rawEnvWebhookSecret =
     process.env['PAYSTACK_WEBHOOK_SECRET']?.trim() ||
     process.env['PAYMENT_WEBHOOK_SECRET']?.trim() ||
     '';
+  const envWebhookSecret = /^https?:\/\//i.test(rawEnvWebhookSecret) ? '' : rawEnvWebhookSecret;
   const encryptionKeyConfigured = (process.env['ENCRYPTION_KEY']?.trim().length || 0) >= 32;
 
   let dbSecret: string | null = null;
