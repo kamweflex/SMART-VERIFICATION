@@ -1262,15 +1262,6 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       : `Signed in as ${user.email}`}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={loadDashboard}
-                  disabled={loadingData}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#083D1F] self-start min-h-[36px]"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
-                  Refresh Balance
-                </button>
               </div>
 
               {/* Hero Wallet Balance Card + Paystack Funding Actions */}
@@ -1285,14 +1276,26 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                         </p>
                         <p className="mt-1 text-xs text-emerald-200/90">User Wallet · Instant Paystack Funding</p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setHideBalance((v) => !v)}
-                        aria-label={hideBalance ? 'Show wallet balance' : 'Hide wallet balance'}
-                        className="p-3 rounded-xl bg-white/10 hover:bg-white/20 text-white min-h-[44px] min-w-[44px] flex items-center justify-center"
-                      >
-                        {hideBalance ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
-                      </button>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={loadDashboard}
+                          disabled={loadingData}
+                          aria-label="Refresh wallet balance"
+                          title="Refresh wallet balance"
+                          className="p-3 rounded-xl bg-white/10 hover:bg-white/20 text-white disabled:opacity-60 min-h-[44px] min-w-[44px] flex items-center justify-center"
+                        >
+                          <RefreshCw className={`w-5 h-5 ${loadingData ? 'animate-spin' : ''}`} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setHideBalance((v) => !v)}
+                          aria-label={hideBalance ? 'Show wallet balance' : 'Hide wallet balance'}
+                          className="p-3 rounded-xl bg-white/10 hover:bg-white/20 text-white min-h-[44px] min-w-[44px] flex items-center justify-center"
+                        >
+                          {hideBalance ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
+                        </button>
+                      </div>
                     </div>
 
                     <div className="mt-5 pt-4 border-t border-white/15 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-emerald-100">
