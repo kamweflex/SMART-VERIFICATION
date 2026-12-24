@@ -454,7 +454,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     { id: 'verifications', label: 'Verifications', icon: <FileSearch className="w-4 h-4" /> },
     { id: 'pricing', label: 'Services & Pricing', icon: <SlidersHorizontal className="w-4 h-4" /> },
     { id: 'api', label: 'API Management', icon: <KeyRound className="w-4 h-4" /> },
-    { id: 'megadata4u', label: 'Megadata4u Services', icon: <Activity className="w-4 h-4" /> },
+    { id: 'megadata4u', label: 'Smart Verify Services', icon: <Activity className="w-4 h-4" /> },
     { id: 'finance', label: 'Finance & Reports', icon: <Wallet className="w-4 h-4" /> },
     { id: 'logs', label: 'Audit & API Logs', icon: <Activity className="w-4 h-4" /> },
   ];
