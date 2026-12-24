@@ -999,7 +999,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
   const navItems: Array<{ id: CustomerTab; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: 'megadata4u', label: 'Megadata4u VTU', icon: <Smartphone className="w-4 h-4" /> },
+    { id: 'megadata4u', label: 'Smart Verify VTU', icon: <Smartphone className="w-4 h-4" /> },
     { id: 'nin-verify', label: 'NIN Verification', icon: <IdCard className="w-4 h-4" /> },
     { id: 'nin-validation', label: 'NIN Validation', icon: <SearchCheck className="w-4 h-4" /> },
     { id: 'nin-personalisation', label: 'Personalization', icon: <FileBadge2 className="w-4 h-4" /> },

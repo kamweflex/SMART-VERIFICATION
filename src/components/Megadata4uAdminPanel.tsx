@@ -163,7 +163,7 @@ export const Megadata4uAdminPanel: React.FC = () => {
         setAccount(null);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to connect to Megadata4u.');
+      setError(err instanceof Error ? err.message : 'Unable to connect to Smart Verify services.');
     } finally {
       setLoading(false);
       setCatalogLoading(false);
@@ -213,9 +213,9 @@ export const Megadata4uAdminPanel: React.FC = () => {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-xs uppercase tracking-[0.18em] text-emerald-200">VTU provider integration</p>
-            <h2 className="mt-2 text-2xl font-bold">Megadata4u Services</h2>
+            <h2 className="mt-2 text-2xl font-bold">Smart Verify Services</h2>
             <p className="mt-2 max-w-2xl text-sm text-emerald-100/85">
-              Live Megadata4u provider wallet, data plans, cable packages, exam prices, and order history. Customer VTU purchases are active with PIN verification and automatic refunds on failed orders.
+              Smart Verify VTU provider wallet, data plans, cable packages, exam prices, and order history. Customer VTU purchases are active with PIN verification and automatic refunds on failed orders.
             </p>
           </div>
           <button
@@ -229,7 +229,7 @@ export const Megadata4uAdminPanel: React.FC = () => {
         </div>
         <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-emerald-100/90">
           <span className="inline-flex items-center gap-1.5">
-            <ShieldCheck className="h-3.5 w-3.5" /> Server-side token ({status?.keyEnvName || 'MEGADATA4U_API_TOKEN'})
+            <ShieldCheck className="h-3.5 w-3.5" /> Server-side provider API token
           </span>
           <span className="inline-flex items-center gap-1.5">
             <CheckCircle2 className="h-3.5 w-3.5" /> Live customer purchases active (PIN + atomic wallet settlement)
@@ -246,13 +246,13 @@ export const Megadata4uAdminPanel: React.FC = () => {
             {loading ? 'Checking…' : account ? 'Connected live' : status?.configured ? 'Token loaded' : 'Not configured'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            {checkedAt ? `Checked ${checkedAt}` : status?.keyLast4 ? `Token ••••${status.keyLast4} (${status.authScheme})` : 'Add MEGADATA4U_API_TOKEN'}
+            {checkedAt ? `Checked ${checkedAt}` : status?.keyLast4 ? `Token ••••${status.keyLast4} (${status.authScheme})` : 'Provider API token must be configured on the server'}
           </p>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <div className="flex items-center gap-2 text-xs text-slate-500">
-            <Wallet className="h-4 w-4" /> Megadata4u wallet
+            <Wallet className="h-4 w-4" /> Smart Verify VTU wallet
           </div>
           <p className="mt-3 font-mono text-lg font-semibold text-slate-900 tabular-nums">
             {account ? formatProviderNaira(account.accountBalance) : '—'}
@@ -300,7 +300,7 @@ export const Megadata4uAdminPanel: React.FC = () => {
             <div>
               <h3 className="font-semibold text-[#083D1F]">Live data plan catalogue</h3>
               <p className="mt-1 text-xs text-slate-500">
-                Fetched directly from Megadata4u ({totalDataPlans} plans across 4 networks). Read-only until purchase POST payloads are enabled.
+                Live service catalogue ({totalDataPlans} plans across 4 networks). Read-only until purchase POST payloads are enabled.
               </p>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -399,7 +399,7 @@ export const Megadata4uAdminPanel: React.FC = () => {
         <section className="rounded-xl border border-slate-200 bg-white p-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="font-semibold text-[#083D1F]">Megadata4u transaction history</h3>
+              <h3 className="font-semibold text-[#083D1F]">Smart Verify transaction history</h3>
               <p className="mt-1 text-xs text-slate-500">
                 Latest provider orders (separate from the SmartVerify customer wallet ledger).
               </p>
@@ -456,7 +456,7 @@ export const Megadata4uAdminPanel: React.FC = () => {
               ))}
             </div>
           ) : (
-            <p className="mt-4 text-xs text-slate-500">No {historyType} transactions recorded on your Megadata4u account yet.</p>
+            <p className="mt-4 text-xs text-slate-500">No {historyType} transactions recorded in the provider account yet.</p>
           )}
         </section>
       )}
@@ -496,7 +496,7 @@ export const Megadata4uAdminPanel: React.FC = () => {
       </section>
 
       <p className="text-xs text-slate-500">
-        SmartVerify wallet balances, Paystack deposits, dedicated virtual accounts, and Hubbu identity verification remain completely separate from the Megadata4u provider wallet.
+        Smart Verify wallet balances, Paystack deposits, dedicated virtual accounts, and Hubbu identity verification remain separate from the external VTU provider wallet.
       </p>
     </div>
   );
