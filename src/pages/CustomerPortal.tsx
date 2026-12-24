@@ -199,6 +199,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   registerBackHandler,
 }) => {
   const [tab, setTabState] = useState<CustomerTab>('overview');
+  const [vtuSubTab, setVtuSubTab] = useState<'data' | 'airtime' | 'cable' | 'electricity' | 'exam' | 'history'>('data');
   const [tabHistory, setTabHistory] = useState<CustomerTab[]>([]);
   const [downloadingSlipRef, setDownloadingSlipRef] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -999,7 +1000,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
   const navItems: Array<{ id: CustomerTab; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: 'megadata4u', label: 'Megadata4u VTU', icon: <Smartphone className="w-4 h-4" /> },
+    { id: 'megadata4u', label: 'SmartVerify VTU', icon: <Smartphone className="w-4 h-4" /> },
     { id: 'nin-verify', label: 'NIN Verification', icon: <IdCard className="w-4 h-4" /> },
     { id: 'nin-validation', label: 'NIN Validation', icon: <SearchCheck className="w-4 h-4" /> },
     { id: 'nin-personalisation', label: 'Personalization', icon: <FileBadge2 className="w-4 h-4" /> },
@@ -1408,7 +1409,59 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   </div>
                 </div>
 
-                {/* 2. BVN Services */}
+                {/* 2. SmartVerify VTU & Bills */}
+                <div className="space-y-3 pt-4 border-t border-slate-100">
+                  <div className="flex items-center justify-between gap-3">
+                    <h4 className="font-display text-sm font-semibold text-[#083D1F]">SmartVerify VTU &amp; Bills</h4>
+                    <button
+                      type="button"
+                      onClick={() => { setVtuSubTab('data'); setTab('megadata4u'); }}
+                      className="text-xs font-semibold text-[#0D5C2F] hover:underline"
+                    >
+                      Open all VTU
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                    <ServiceTile
+                      icon={<Globe className="w-5 h-5" />}
+                      label="Data Bundles"
+                      sub="MTN · Airtel · Glo"
+                      onClick={() => { setVtuSubTab('data'); setTab('megadata4u'); }}
+                    />
+                    <ServiceTile
+                      icon={<Smartphone className="w-5 h-5" />}
+                      label="Airtime"
+                      sub="From ₦50"
+                      onClick={() => { setVtuSubTab('airtime'); setTab('megadata4u'); }}
+                    />
+                    <ServiceTile
+                      icon={<Tv className="w-5 h-5" />}
+                      label="Cable TV"
+                      sub="GOtv · DStv"
+                      onClick={() => { setVtuSubTab('cable'); setTab('megadata4u'); }}
+                    />
+                    <ServiceTile
+                      icon={<Zap className="w-5 h-5" />}
+                      label="Electricity"
+                      sub="Prepaid/Postpaid"
+                      onClick={() => { setVtuSubTab('electricity'); setTab('megadata4u'); }}
+                    />
+                    <ServiceTile
+                      icon={<GraduationCap className="w-5 h-5" />}
+                      label="Exam PINs"
+                      sub="WAEC · NECO"
+                      onClick={() => { setVtuSubTab('exam'); setTab('megadata4u'); }}
+                    />
+                    <ServiceTile
+                      icon={<History className="w-5 h-5" />}
+                      label="VTU Orders"
+                      sub="Tokens & history"
+                      onClick={() => { setVtuSubTab('history'); setTab('megadata4u'); }}
+                    />
+                  </div>
+                </div>
+
+                {/* 3. BVN Services */}
                 <div className="space-y-3 pt-4 border-t border-slate-100">
                   <h4 className="font-display text-sm font-semibold text-[#083D1F]">BVN Services</h4>
                   <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
@@ -1574,10 +1627,11 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
             </div>
           )}
 
-          {/* ===================== TAB: MEGADATA4U CUSTOMER SERVICES ===================== */}
+          {/* ===================== TAB: SMARTVERIFY VTU SERVICES ===================== */}
           {tab === 'megadata4u' && (
             <CustomerVtuPanel
               walletBalanceKobo={wallet.balanceKobo}
+              initialTab={vtuSubTab}
               onGoToWallet={() => setTab('wallet')}
               onGoToAccount={() => setTab('account')}
               onBalanceChanged={loadDashboard}

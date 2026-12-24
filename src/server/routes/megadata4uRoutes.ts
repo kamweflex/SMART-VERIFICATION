@@ -98,7 +98,7 @@ router.post('/test-connection', requireAdmin('api_config:manage'), async (_req, 
       ok: false,
       configured: cfg.configured,
       providerHttpStatus: result.status,
-      message: result.error || 'Unable to verify Megadata4u connection.',
+      message: result.error || 'Unable to verify SmartVerify VTU connection.',
     });
     return;
   }
@@ -107,7 +107,7 @@ router.post('/test-connection', requireAdmin('api_config:manage'), async (_req, 
     ok: true,
     configured: true,
     providerHttpStatus: result.status,
-    message: 'Megadata4u account connected and verified live.',
+    message: 'SmartVerify VTU account connected and verified live.',
     account: extractAccountSummary(result.data),
   });
 });
@@ -116,7 +116,7 @@ router.get('/catalog', requireAdmin('api_config:manage'), async (req, res) => {
   const forceRefresh = req.query['refresh'] === '1';
   const result = await fetchMegadata4uCatalog(forceRefresh);
   if (!result.ok || !result.catalog) {
-    res.status(502).json({ ok: false, message: result.error || 'Unable to fetch Megadata4u live catalogue.' });
+    res.status(502).json({ ok: false, message: result.error || 'Unable to fetch live SmartVerify VTU catalogue.' });
     return;
   }
   res.json({ ok: true, ...result.catalog });
@@ -134,7 +134,7 @@ router.get('/history', requireAdmin('api_config:manage'), async (req, res) => {
   if (!result.ok || !result.data) {
     res.status(result.status >= 400 && result.status < 600 ? (result.status === 401 || result.status === 403 ? 502 : result.status) : 502).json({
       ok: false,
-      message: result.error || 'Unable to load Megadata4u transaction history.',
+      message: result.error || 'Unable to load SmartVerify VTU transaction history.',
       providerHttpStatus: result.status,
     });
     return;

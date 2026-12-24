@@ -271,7 +271,7 @@ export async function callMegadata4u(
       data: null,
       timedOut,
       networkError: true,
-      error: timedOut ? 'Megadata4u request timed out.' : 'Unable to reach Megadata4u right now.',
+      error: timedOut ? 'SmartVerify VTU request timed out.' : 'Unable to reach SmartVerify VTU service right now.',
     };
   } finally {
     clearTimeout(timeout);
@@ -378,7 +378,7 @@ export async function fetchMegadata4uCatalog(forceRefresh = false): Promise<{
   ]);
 
   if (!userRes.ok && !netRes.ok) {
-    return { ok: false, error: userRes.error || netRes.error || 'Unable to fetch Megadata4u live catalogue.' };
+    return { ok: false, error: userRes.error || netRes.error || 'Unable to fetch live SmartVerify VTU catalogue.' };
   }
 
   if (userRes.ok && userRes.data) {
@@ -528,7 +528,7 @@ export async function submitMegadata4uPurchase(
     state: 'pending',
     providerReference,
     providerStatus: rawStatus || 'processing',
-    message: apiMessage || 'Order submitted and currently processing with Megadata4u.',
+    message: apiMessage || 'Order submitted and currently processing with SmartVerify VTU.',
     token,
     pins,
     httpStatus: result.status,

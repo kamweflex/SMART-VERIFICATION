@@ -243,8 +243,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="relative border-t border-white/10 bg-[#062D17]/80">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-5 grid grid-cols-2 lg:grid-cols-4 gap-6 text-sm">
             <div>
-              <p className="font-mono text-base font-semibold text-white">NIN, BVN &amp; CAC</p>
-              <p className="mt-0.5 text-xs text-slate-400">Plus modification workflows</p>
+              <p className="font-mono text-base font-semibold text-white">ID &amp; VTU Services</p>
+              <p className="mt-0.5 text-xs text-slate-400">NIN, BVN, Data, Airtime &amp; Bills</p>
             </div>
             <div>
               <p className="font-mono text-base font-semibold text-white">NDPC-Aligned</p>
@@ -340,6 +340,43 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </ul>
               </div>
             )}
+            <div className="p-6 sm:p-8">
+              <p className="text-xs font-medium text-slate-500">04. Data, Airtime &amp; Bill Payments</p>
+              <h3 className="mt-1 font-display text-xl font-bold text-[#0B172A]">SmartVerify VTU Services</h3>
+              <p className="mt-2 text-sm text-slate-600">
+                Purchase everyday digital utilities directly from your SmartVerify wallet with 4-digit PIN protection and automatic refunds on failed orders.
+              </p>
+              <ul className="mt-4 space-y-2 text-sm text-slate-700">
+                <li className="flex items-center justify-between gap-4 py-1.5 border-b border-slate-100">
+                  <span className="font-medium text-slate-900">Data Bundles</span>
+                  <span className="text-xs font-semibold text-emerald-700">MTN · Airtel · Glo · 9mobile</span>
+                </li>
+                <li className="flex items-center justify-between gap-4 py-1.5 border-b border-slate-100">
+                  <span className="font-medium text-slate-900">Airtime Top-up (VTU)</span>
+                  <span className="text-xs font-semibold text-emerald-700">From ₦50</span>
+                </li>
+                <li className="flex items-center justify-between gap-4 py-1.5 border-b border-slate-100">
+                  <span className="font-medium text-slate-900">Cable TV Subscriptions</span>
+                  <span className="text-xs font-semibold text-emerald-700">GOtv · DStv · Startimes</span>
+                </li>
+                <li className="flex items-center justify-between gap-4 py-1.5 border-b border-slate-100">
+                  <span className="font-medium text-slate-900">Electricity Bill Payments</span>
+                  <span className="text-xs font-semibold text-emerald-700">Prepaid &amp; Postpaid</span>
+                </li>
+                <li className="flex items-center justify-between gap-4 py-1.5">
+                  <span className="font-medium text-slate-900">Exam Result Checker PINs</span>
+                  <span className="text-xs font-semibold text-emerald-700">WAEC · NECO · NABTEB</span>
+                </li>
+              </ul>
+              <button
+                type="button"
+                onClick={() => (isAuthenticated ? onOpenDashboard() : onNavigateAuth('register'))}
+                className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-emerald-700 hover:text-emerald-900"
+              >
+                {isAuthenticated ? 'Open SmartVerify VTU' : 'Create Account to Use VTU'}
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         </div>
       </section>
