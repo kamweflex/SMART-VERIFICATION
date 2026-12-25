@@ -23,8 +23,21 @@ router.get('/summary', requireAdmin('api_config:manage'), async (_req, res) => {
         COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'credit'), 0)::bigint AS total_credits_kobo,
         COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'debit'), 0)::bigint AS total_debits_kobo,
         (COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'credit'), 0) -
-         COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'debit'), 0))::bigint AS balance_kobo
+         COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'debit'), 0))::bigint AS ledger_balance_kobo
       FROM provider_funding_ledger
+    `);
+    const available = await db.execute(sql`
+      SELECT
+        COALESCE((SELECT SUM(amount_kobo) FROM provider_funding_ledger WHERE entry_type = 'credit'), 0)
+        - COALESCE((SELECT SUM(amount_kobo) FROM provider_funding_ledger WHERE entry_type = 'debit'), 0)
+        - COALESCE((SELECT SUM(amount_kobo) FROM provider_funding_reservations WHERE status = 'reserved'), 0)
+        AS balance_kobo
+    `);
+    const reservations = await db.execute(sql`
+      SELECT provider, purchase_reference, amount_kobo, status, note, created_at, updated_at
+      FROM provider_funding_reservations
+      WHERE status = 'reserved'
+      ORDER BY created_at DESC LIMIT 100
     `);
     const byProvider = await db.execute(sql`
       SELECT provider,
@@ -37,10 +50,14 @@ router.get('/summary', requireAdmin('api_config:manage'), async (_req, res) => {
       FROM provider_funding_ledger ORDER BY created_at DESC, id DESC LIMIT 100
     `);
     res.json({
-      account: totals.rows[0] || { total_credits_kobo: 0, total_debits_kobo: 0, balance_kobo: 0 },
+      account: {
+        ...(totals.rows[0] || { total_credits_kobo: 0, total_debits_kobo: 0, ledger_balance_kobo: 0 }),
+        balance_kobo: available.rows[0]?.balance_kobo ?? 0,
+      },
       providerSpending: byProvider.rows,
       entries: entries.rows,
-      notice: 'This is a separate admin funding ledger. Record only deposits/payments already confirmed externally; this API does not move money or query live provider balances.',
+      reservations: reservations.rows,
+      notice: 'Separate admin funding ledger. Available balance excludes funds reserved for in-flight provider purchases; this account does not itself transfer money or expose provider credentials.',
     });
   } catch (error) {
     console.error('Admin funding account summary failed:', error instanceof Error ? error.message : 'unknown');
