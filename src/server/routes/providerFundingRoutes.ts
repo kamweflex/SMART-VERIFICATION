@@ -61,7 +61,7 @@ router.get('/summary', requireAdmin('api_config:manage'), async (_req, res) => {
     });
   } catch (error) {
     console.error('Admin funding account summary failed:', error instanceof Error ? error.message : 'unknown');
-    res.status(503).json({ error: 'Admin funding account is not ready. Apply drizzle/0003_provider_funding_ledger.sql first.' });
+    res.status(503).json({ error: 'Admin funding account is not ready. Apply drizzle/0003_provider_funding_ledger.sql and drizzle/0004_provider_funding_reservations.sql first.' });
   }
 });
 
@@ -100,9 +100,9 @@ router.post('/entries', requireAdmin('api_config:manage'), async (req, res) => {
         const locked = await tx.execute(sql`SELECT pg_advisory_xact_lock(71420931)`);
         const balance = await tx.execute(sql`
           SELECT
-            COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'credit'), 0) -
-            COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'debit'), 0) AS balance_kobo
-          FROM provider_funding_ledger
+            COALESCE((SELECT SUM(amount_kobo) FROM provider_funding_ledger WHERE entry_type = 'credit'), 0) -
+            COALESCE((SELECT SUM(amount_kobo) FROM provider_funding_ledger WHERE entry_type = 'debit'), 0) -
+            COALESCE((SELECT SUM(amount_kobo) FROM provider_funding_reservations WHERE status = 'reserved'), 0) AS balance_kobo
         `);
         const current = Number(balance.rows[0]?.balance_kobo ?? 0);
         if (current < amountKobo) throw new Error('INSUFFICIENT_ADMIN_FUNDING_BALANCE');
