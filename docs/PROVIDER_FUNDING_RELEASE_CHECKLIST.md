@@ -1,41 +1,39 @@
-# Provider funding ledger release checklist
+# Provider funding account release checklist
 
 ## Release boundary
 
-- Keep this feature on `feature/provider-funding-ledger` until staging checks pass.
-- Do not apply the migration to production as part of a routine deploy.
+- Keep this feature on `feature/provider-funding-ledger` until build and staging checks pass.
 - Do not merge or deploy until the owner explicitly approves the release.
-- The ledger records externally confirmed movements only. It does not move money or query live provider balances.
-- Do not use production customer wallets or real provider credentials for testing.
+- Do not use production customer wallets or real provider credentials for tests.
+- Provider funding ledger balances are internal accounting funds, not live balances held by providers.
 
 ## Staging prerequisites
 
-1. Create or select an isolated staging database with a current application schema and no production customer data.
-2. Confirm the staging application uses that database and the expected staging provider configuration.
+1. Use an isolated staging database with a current application schema and no production customer data.
+2. Confirm the staging app points only to that database and uses staging provider configuration.
 3. Take a staging database snapshot/backup.
-4. Apply `drizzle/0003_provider_funding_ledger.sql` once using the database migration/owner account.
-5. Deploy the feature branch to staging only; do not run the migration automatically during application startup.
-6. Sign in as a staging admin with `api_config:manage`, and also test an admin without that permission.
+4. Apply `drizzle/0003_provider_funding_ledger.sql` then `drizzle/0004_provider_funding_reservations.sql` using the migration/owner account.
+5. Deploy the feature branch to staging only; do not run migrations automatically at application startup.
+6. Sign in as a staging admin with `api_config:manage`, and test an admin without that permission.
 
 ## Required tests
 
-- Admin with `api_config:manage` can load the funding summary after migration.
-- Admin without `api_config:manage` cannot load or write ledger entries; the UI does not repeatedly request the summary.
-- A credit requires a positive valid amount, an external reference, and a meaningful note.
-- A debit requires a provider (`hubbu` or `megadata4u`), an external reference, and a meaningful note.
-- A credit cannot be assigned to a provider; malformed providers and unknown fields are rejected.
-- Reusing either the internal reference or the external reference returns a conflict and creates no second row.
-- A debit larger than the available ledger balance returns a conflict and creates no row.
-- Two concurrent debits cannot make the ledger balance negative.
-- A successful credit/debit changes only the funding ledger; it does not change customer wallet balances or call a provider/bank transfer endpoint.
-- The summary totals reconcile with the inserted test rows and display the latest entries in the expected order.
-- If the migration is absent, the API returns a safe not-ready response and the rest of the application continues to operate.
-- Existing login, customer wallet, Paystack funding, verification purchases, and provider service flows still pass regression tests.
+- Funding summary shows ledger balance minus all active reservations as the available balance.
+- Manual debits and purchase reservations cannot spend funds already reserved by another purchase.
+- A Hubbu live request reserves the configured service `baseCostKobo` before the provider call; insufficient funding sends no provider request and does not debit the customer wallet.
+- Confirmed Hubbu success settles exactly one funding debit; confirmed failure releases the reservation; uncertain outcome keeps it reserved.
+- MEGADATA4U reserves catalog cost/face value (not the customer's markup-including selling price), settles on success, releases on confirmed failure, and retains reservation on pending/ambiguous result.
+- Insufficient provider funding does not charge a customer wallet or submit a provider purchase.
+- Customer wallet debit/refund behavior and Paystack funding remain unchanged.
+- Duplicate requests do not create duplicate provider calls or funding debits.
+- Funding API access is denied to admins without `api_config:manage`.
+- Invalid amounts and duplicate internal/external references are rejected.
+- Existing login, customer wallet, Paystack, verification, VTU, and admin flows pass regression tests.
 
 ## Before production
 
-- Review staging results and database backup/restore procedure.
-- Confirm migration execution and rollback/recovery plan with the database owner.
-- Confirm the production admin role assignments and access to the new tab.
-- Obtain explicit release approval before merging, applying the production migration, or deploying.
-- If automatic provider wallet funding is later requested, obtain and review official provider API documentation first; implement idempotency, status checks, reconciliation, and failure/reversal handling as a separate change.
+- Review CI results and staging tests; confirm both migrations have been applied to staging.
+- Review database backup/restore procedure and reservation reconciliation procedure.
+- Confirm production admin permissions and UI access.
+- Obtain explicit release approval before merging, applying production migrations, or deploying.
+- This feature accounts for provider cost internally; it does not send top-up money to Hubbu or MEGADATA4U. The external provider balance must still be funded separately.
