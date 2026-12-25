@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "smart-verify",
+  "name": "smart-verification",
   "main": "./cloudflare/worker.ts",
   "compatibility_date": "2026-12-25",
   "assets": {
