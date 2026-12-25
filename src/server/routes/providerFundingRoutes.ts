@@ -10,7 +10,7 @@ const providerSchema = z.enum(['hubbu', 'megadata4u']);
 const entrySchema = z.object({
   provider: providerSchema,
   entryType: z.enum(['credit', 'debit']),
-  amountNaira: z.coerce.number().finite().positive().max(100_000_000),
+  amountNaira: z.coerce.number().finite().positive().max(20_000_000),
   reference: z.string().trim().min(8).max(120).optional(),
   externalReference: z.string().trim().max(160).optional(),
   note: z.string().trim().min(4).max(500),
@@ -64,12 +64,12 @@ router.post('/entries', requireAdmin('api_config:manage'), async (req, res) => {
   }
 
   const amountKobo = Math.round(parsed.data.amountNaira * 100);
-  if (!Number.isSafeInteger(amountKobo) || amountKobo < 1 || amountKobo > 10_000_000_000) {
+  if (!Number.isSafeInteger(amountKobo) || amountKobo < 1 || amountKobo > 2_000_000_000) {
     res.status(400).json({ error: 'Amount is outside the supported range.' });
     return;
   }
 
-  const reference = parsed.data.reference || generateReference('PFL');
+  const reference = parsed.data.reference || generateReference('WAL');
   const externalReference = parsed.data.externalReference?.trim() || null;
   const note = parsed.data.note.trim();
 
