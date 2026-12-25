@@ -1072,7 +1072,7 @@ export async function fetchLiveProviderSlipPdf(params: {
 
     const b64 = pickString(['pdf_base64', 'slip_base64', 'pdf_data', 'slip_data', 'pdf']);
     if (b64 && b64.length <= 14_000_000) {
-      const clean = b64.replace(/^data:application\\/pdf;base64,/i, '').replace(/\\s+/g, '');
+      const clean = b64.replace(/^data:application\/pdf;base64,/i, '').replace(/\s+/g, '');
       const buf = Buffer.from(clean, 'base64');
       if (buf.length > 16 && buf.length <= 14_000_000 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
         return buf;
