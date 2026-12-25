@@ -29,6 +29,7 @@ import {
 import { BrandMark } from '../components/BrandMark.tsx';
 import { StatusText } from '../components/StatusText.tsx';
 import { Megadata4uAdminPanel } from '../components/Megadata4uAdminPanel.tsx';
+import { AdminFundingAccountPanel } from '../components/AdminFundingAccountPanel.tsx';
 import { NotificationBellMenu, type BackendNotificationRow } from '../components/NotificationBellMenu.tsx';
 import { SiteOptimizerPanel } from '../components/SiteOptimizerPanel.tsx';
 import { AdminTeamPanel } from '../components/AdminTeamPanel.tsx';
@@ -63,7 +64,7 @@ const MAPPABLE_OPERATIONS: Array<{ key: string; label: string; hint: string }> =
   { key: 'slips.download', label: 'Slips Download (GET)', hint: 'e.g. /slips/download' },
 ];
 
-type AdminTab = 'overview' | 'customers' | 'verifications' | 'pricing' | 'api' | 'finance' | 'logs' | 'megadata4u' | 'optimizer' | 'admins';
+type AdminTab = 'overview' | 'customers' | 'verifications' | 'pricing' | 'api' | 'finance' | 'funding' | 'logs' | 'megadata4u' | 'optimizer' | 'admins';
 
 interface AdminConsoleProps {
   user: UserProfile;
@@ -601,6 +602,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     { id: 'megadata4u', label: 'Virtual Purchases', permission: 'api_config:manage', icon: <Activity className="w-4 h-4" /> },
     { id: 'optimizer', label: 'Site Optimizer', permission: 'api_config:manage', icon: <Gauge className="w-4 h-4" /> },
     { id: 'finance', label: 'Finance & Reports', permission: 'finance:manage', icon: <Wallet className="w-4 h-4" /> },
+    { id: 'funding', label: 'Admin Funding Account', permission: 'api_config:manage', icon: <Wallet className="w-4 h-4" /> },
     { id: 'logs', label: 'Audit & API Logs', permission: 'audit:read', icon: <Activity className="w-4 h-4" /> },
     { id: 'admins', label: 'Admins & Roles', permission: 'admins:manage', icon: <UserCog className="w-4 h-4" /> },
   ];
@@ -709,6 +711,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
 
           {tab === 'megadata4u' && hasPermission('api_config:manage') && <Megadata4uAdminPanel />}
+          {tab === 'funding' && hasPermission('api_config:manage') && <AdminFundingAccountPanel />}
           {tab === 'optimizer' && hasPermission('api_config:manage') && <SiteOptimizerPanel />}
           {tab === 'admins' && hasPermission('admins:manage') && (
             <AdminTeamPanel
