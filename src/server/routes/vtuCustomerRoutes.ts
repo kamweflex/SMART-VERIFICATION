@@ -521,7 +521,9 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
   // The wallet transaction's unique idempotency key is the final concurrency guard.
   // If another request wins the race after the initial lookup, release this request's
   // provider reservation and return the winner's transaction instead of leaking funds.
-  let reservation: Awaited<ReturnType<typeof db.transaction>> extends never ? never : any;
+  let reservation:
+    | { ok: false; balanceKobo: number }
+    | { ok: true; walletId: number; txId: number; balanceAfter: number };
   try {
     reservation = await db.transaction(async (tx) => {
     const locked = await tx.execute(
