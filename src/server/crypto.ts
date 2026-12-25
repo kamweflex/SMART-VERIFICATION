@@ -21,6 +21,13 @@ function getEncryptionKey(): Buffer {
     }
     return crypto.createHash('sha256').update(envKey).digest();
   }
+
+  // Production must never encrypt persistent records with a process-local key:
+  // it changes on restart and makes provider credentials/results permanently unreadable.
+  if (process.env['NODE_ENV'] === 'production') {
+    throw new Error('Persistent ENCRYPTION_KEY is required in production.');
+  }
+
   return EPHEMERAL_ENC_KEY;
 }
 
