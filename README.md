@@ -1,4 +1,4 @@
-# SmartVerify — NIN & BVN Verification Platform
+# SmartVarfy — NIN & BVN Verification Platform
 
 Full-stack Nigerian identity verification platform built with **React, TypeScript, Tailwind CSS, Express, Drizzle ORM, PostgreSQL**, and **Vite PWA** (with Capacitor Android support).
 

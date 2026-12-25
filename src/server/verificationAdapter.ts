@@ -4,6 +4,7 @@ import { db } from '../db/index.ts';
 import { apiConfigurations } from '../db/schema.ts';
 import { decryptSecret, maskIdentifier } from './crypto.ts';
 import { redactValue } from './redact.ts';
+import { stripReservedMappingKeys } from './virtualPricing.ts';
 
 export type ProviderEnvironment = 'mock' | 'sandbox' | 'live';
 export type AuthHeaderType = 'bearer' | 'x-api-key' | 'api-key' | 'custom';
@@ -24,6 +25,8 @@ export interface ResolvedProviderConfig {
   authHeaderName: string;
   endpointMappings: Record<string, EndpointMappingEntry>;
   environment: ProviderEnvironment;
+  configuredEnvironment: ProviderEnvironment;
+  keyMissingInLiveMode: boolean;
   timeoutMs: number;
   maxRetries: number;
   isEnabled: boolean;
@@ -151,12 +154,9 @@ export async function getActiveProviderConfig(): Promise<ResolvedProviderConfig>
   const encryptionKeyConfigured = (process.env['ENCRYPTION_KEY']?.trim().length || 0) >= 32;
 
   if (!dbRow) {
-    const environment: ProviderEnvironment =
-      envMode === 'live' && envBaseUrl && envApiKey
-        ? 'live'
-        : envMode === 'sandbox' && envBaseUrl && envApiKey
-          ? 'sandbox'
-          : 'mock';
+    const requestedEnv: ProviderEnvironment =
+      envMode === 'live' ? 'live' : envMode === 'sandbox' ? 'sandbox' : 'mock';
+    const keyMissingInLiveMode = requestedEnv !== 'mock' && (!envBaseUrl || !envApiKey);
     return {
       id: null,
       providerName: envName,
@@ -166,7 +166,9 @@ export async function getActiveProviderConfig(): Promise<ResolvedProviderConfig>
       authHeaderType: 'bearer',
       authHeaderName: 'Authorization',
       endpointMappings: {},
-      environment,
+      environment: requestedEnv,
+      configuredEnvironment: requestedEnv,
+      keyMissingInLiveMode,
       timeoutMs: Number(process.env['API_TIMEOUT_MS'] || 15000),
       maxRetries: 1,
       isEnabled: true,
@@ -183,8 +185,9 @@ export async function getActiveProviderConfig(): Promise<ResolvedProviderConfig>
   const requestedEnv: ProviderEnvironment =
     dbRow.environment === 'live' || dbRow.environment === 'sandbox' ? dbRow.environment : 'mock';
 
-  const effectiveEnv: ProviderEnvironment =
-    requestedEnv !== 'mock' && resolvedUrl && resolvedKey ? requestedEnv : 'mock';
+  // Never silently downgrade live/sandbox mode to mock mode when credentials are missing.
+  const effectiveEnv: ProviderEnvironment = requestedEnv;
+  const keyMissingInLiveMode = requestedEnv !== 'mock' && (!resolvedUrl || !resolvedKey);
 
   const rawHeaderType = (dbRow.authHeaderType || 'bearer').toLowerCase();
   const authHeaderType: AuthHeaderType =
@@ -192,10 +195,7 @@ export async function getActiveProviderConfig(): Promise<ResolvedProviderConfig>
       ? rawHeaderType
       : 'bearer';
 
-  const endpointMappings =
-    dbRow.endpointMappingsJson && typeof dbRow.endpointMappingsJson === 'object'
-      ? (dbRow.endpointMappingsJson as Record<string, EndpointMappingEntry>)
-      : {};
+  const endpointMappings = stripReservedMappingKeys<EndpointMappingEntry>(dbRow.endpointMappingsJson);
 
   return {
     id: dbRow.id,
@@ -207,6 +207,8 @@ export async function getActiveProviderConfig(): Promise<ResolvedProviderConfig>
     authHeaderName: dbRow.authHeaderName || 'Authorization',
     endpointMappings,
     environment: effectiveEnv,
+    configuredEnvironment: requestedEnv,
+    keyMissingInLiveMode,
     timeoutMs: Math.min(Math.max(dbRow.timeoutMs || 15000, 3000), 30000),
     maxRetries: Math.min(Math.max(dbRow.maxRetries ?? 1, 0), 2),
     isEnabled: dbRow.isEnabled,
@@ -610,7 +612,7 @@ async function runConfiguredProviderAdapter(
       providerReference: null,
       providerStatus: 'ENDPOINT_MAPPING_REQUIRED',
       errorCode: 'PROVIDER_ADAPTER_NOT_MAPPED',
-      errorMessage: `No endpoint path is mapped yet for "${input.providerOperation}". Copy the exact endpoint path from your provider dashboard (e.g. hubbu.com.ng/developer-api) into Admin Console → API Management → Endpoint Mapping, or switch back to Mock Testing Mode.`,
+      errorMessage: 'This service is temporarily unavailable. Please try again shortly.',
       rawRedactedForLog: {
         providerName: config.providerName,
         environment: config.environment,
@@ -743,16 +745,17 @@ async function runConfiguredProviderAdapter(
       let errorCode = 'PROVIDER_ERROR';
       let errorMessage = rawMsg;
 
-      if (response.status === 402 || codeStr === 'INSUFFICIENT_BALANCE' || /insufficient.*balance/i.test(rawMsg)) {
+      if (response.status === 402 || codeStr === 'INSUFFICIENT_BALANCE' || /insufficient.*balance|low.*wallet|deposit|fund.*account/i.test(rawMsg)) {
         errorCode = 'PROVIDER_INSUFFICIENT_BALANCE';
-        errorMessage =
-          'The verification provider (Hubbu API) wallet balance is too low to process this request. Your SmartVerify wallet was not charged. Please fund your Hubbu API wallet or contact support.';
+        errorMessage = 'Service is temporarily busy. Please try again in a few minutes.';
       } else if (response.status === 401 || response.status === 403) {
         errorCode = 'PROVIDER_AUTH_ERROR';
-        errorMessage = `Verification provider rejected API credentials (HTTP ${response.status}). Check your Hubbu API key in Admin Console → API Management.`;
+        errorMessage = 'Service is temporarily unavailable. Please try again in a few minutes.';
       } else if (response.status === 404 || response.status === 405) {
         errorCode = 'PROVIDER_ENDPOINT_ERROR';
-        errorMessage = `Verification provider endpoint "${cleanPath}" returned HTTP ${response.status}. Verify the path and HTTP method in Admin Console → API Management.`;
+        errorMessage = 'Service is temporarily unavailable. Please try again in a few minutes.';
+      } else if (/hubbu|api\s*key|token|balance|wallet|deposit/i.test(rawMsg)) {
+        errorMessage = 'Service is temporarily busy. Please try again in a few minutes.';
       }
 
       return {
@@ -771,6 +774,14 @@ async function runConfiguredProviderAdapter(
     }
 
     const statusStr = String(parsedBody['status'] ?? '').toLowerCase();
+    const nestedDataStatus = String(dataNode?.['status'] ?? '').toLowerCase();
+    const nestedResultStatus = String(resultNode?.['status'] ?? '').toLowerCase();
+    const asyncStatuses = new Set(['pending', 'processing', 'queued', 'submitted', 'accepted', 'in_progress']);
+    const isAsyncPending =
+      response.status === 202 ||
+      asyncStatuses.has(statusStr) ||
+      asyncStatuses.has(nestedDataStatus) ||
+      asyncStatuses.has(nestedResultStatus);
     const isExplicitFailure =
       statusStr === 'false' ||
       statusStr === 'error' ||
@@ -779,16 +790,23 @@ async function runConfiguredProviderAdapter(
       dataNode?.['success'] === false ||
       resultNode?.['success'] === false;
     const hasExplicitSuccess =
-      parsedBody['status'] === true || statusStr === 'success' || statusStr === 'true' ||
-      parsedBody['success'] === true || dataNode?.['success'] === true || resultNode?.['success'] === true;
+      parsedBody['status'] === true ||
+      statusStr === 'success' ||
+      statusStr === 'true' ||
+      statusStr === 'ok' ||
+      parsedBody['success'] === true ||
+      dataNode?.['success'] === true ||
+      resultNode?.['success'] === true;
 
     if (isExplicitFailure) {
-      const failMsg = String(
+      const rawFailMsg = String(
         resultNode?.['message'] ||
           dataNode?.['message'] ||
           parsedBody['message'] ||
           'Provider could not verify the submitted details.',
       );
+      const isInternal = /insufficient|low\s*(wallet|balance|fund)|fund\s*your|deposit|hubbu|megadata|api\s*key|token|secret|endpoint|unauthorized/i.test(rawFailMsg);
+      const failMsg = isInternal ? 'Service is temporarily busy. Please try again in a few minutes.' : rawFailMsg;
       return {
         outcome: 'failed',
         environment: config.environment,
@@ -798,8 +816,24 @@ async function runConfiguredProviderAdapter(
         durationMs,
         providerReference: providerRef,
         providerStatus: 'PROVIDER_FAILED',
-        errorCode: 'VERIFICATION_NOT_FOUND',
+        errorCode: isInternal ? 'PROVIDER_BUSY' : 'VERIFICATION_NOT_FOUND',
         errorMessage: failMsg,
+        rawRedactedForLog: redactValue(parsedBody) as Record<string, unknown>,
+      };
+    }
+
+    if (isAsyncPending) {
+      return {
+        outcome: 'needs_reconciliation',
+        environment: config.environment,
+        isMockResult: false,
+        httpStatus: response.status,
+        endpointPath: cleanPath,
+        durationMs,
+        providerReference: providerRef,
+        providerStatus: 'SUBMITTED_PENDING',
+        errorCode: 'PROVIDER_PENDING_PROCESSING',
+        errorMessage: 'Your request has been submitted and is currently being processed. Check your history shortly for updates — you will not be charged twice.',
         rawRedactedForLog: redactValue(parsedBody) as Record<string, unknown>,
       };
     }
@@ -1029,6 +1063,28 @@ export async function executeVerificationRequest(
     return runMockAdapter(input);
   }
 
+  if (config.keyMissingInLiveMode || !config.apiKey) {
+    return {
+      outcome: 'failed',
+      environment: config.environment,
+      isMockResult: false,
+      httpStatus: 503,
+      endpointPath: '/missing-credentials',
+      durationMs: 0,
+      providerReference: null,
+      providerStatus: 'PROVIDER_KEY_MISSING',
+      errorCode: 'PROVIDER_AUTH_MISSING',
+      errorMessage: 'Service is temporarily unavailable. Please try again shortly.',
+      rawRedactedForLog: {
+        providerName: config.providerName,
+        environment: config.environment,
+        status: 'PROVIDER_KEY_MISSING',
+        hasBaseUrl: Boolean(config.baseUrl),
+        keyNeedsResave: config.keyNeedsResave,
+      },
+    };
+  }
+
   return runConfiguredProviderAdapter(config, input);
 }
 
@@ -1250,3 +1306,112 @@ export async function runProviderHealthCheck(): Promise<{
     checkedAt,
   };
 }
+
+export interface RouteProbeResult {
+  httpStatus: number | null;
+  state: 'reachable' | 'not_found' | 'error';
+  note: string;
+}
+
+// Sends safe unauthenticated requests (no API key, no customer data, zero provider cost)
+// to verify whether each mapped relative path exists on the configured HTTPS provider host.
+export async function probeMappedProviderRoutes(
+  overrideMappings?: Record<string, EndpointMappingEntry>,
+): Promise<{
+  ok: boolean;
+  baseUrl: string;
+  checkedAt: string;
+  results: Record<string, RouteProbeResult>;
+}> {
+  const checkedAt = new Date().toISOString();
+  const config = await getActiveProviderConfig();
+  const baseCheck = validateProviderBaseUrl(config.baseUrl);
+  if (!baseCheck.valid || !baseCheck.normalized) {
+    return {
+      ok: false,
+      baseUrl: config.baseUrl,
+      checkedAt,
+      results: {},
+    };
+  }
+
+  const mappingsToCheck: Record<string, EndpointMappingEntry> = {
+    ...(config.providerName.trim().toLowerCase() === 'hubbu'
+      ? {
+          'hubbu.balance': { path: '/balance', method: 'GET' },
+          'nin.verify': { path: '/nin/verify', method: 'POST' },
+          'bvn.verify': { path: '/bvn/verify', method: 'POST' },
+        }
+      : {}),
+    ...config.endpointMappings,
+    ...(overrideMappings || {}),
+  };
+
+  const results: Record<string, RouteProbeResult> = {};
+  const entries = Object.entries(mappingsToCheck).filter(
+    ([, entry]) => Boolean(entry?.path && entry.path.trim().startsWith('/')),
+  );
+
+  await Promise.all(
+    entries.map(async ([opKey, entry]) => {
+      const cleanPath = entry.path.trim();
+      const method = entry.method === 'GET' ? 'GET' : 'POST';
+      const targetUrl = joinProviderUrl(baseCheck.normalized!, cleanPath);
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 7000);
+      try {
+        const res = await fetch(targetUrl, {
+          method,
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: method === 'POST' ? '{}' : undefined,
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+        if (res.status === 404) {
+          results[opKey] = {
+            httpStatus: 404,
+            state: 'not_found',
+            note: `HTTP 404 — ${cleanPath} does not exist on provider.`,
+          };
+        } else if (res.status === 401 || res.status === 403) {
+          results[opKey] = {
+            httpStatus: res.status,
+            state: 'reachable',
+            note: `HTTP ${res.status} — route exists (requires API key).`,
+          };
+        } else if (res.status === 405) {
+          results[opKey] = {
+            httpStatus: 405,
+            state: 'error',
+            note: `HTTP 405 — route exists but HTTP method (${method}) may be wrong.`,
+          };
+        } else {
+          results[opKey] = {
+            httpStatus: res.status,
+            state: 'reachable',
+            note: `HTTP ${res.status} — route responded.`,
+          };
+        }
+      } catch (err) {
+        results[opKey] = {
+          httpStatus: null,
+          state: 'error',
+          note:
+            err instanceof Error && err.name === 'AbortError'
+              ? 'Timed out while checking route.'
+              : 'Network error reaching provider route.',
+        };
+      } finally {
+        clearTimeout(timeout);
+      }
+    }),
+  );
+
+  return {
+    ok: true,
+    baseUrl: baseCheck.normalized,
+    checkedAt,
+    results,
+  };
+}
+

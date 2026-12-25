@@ -34,7 +34,7 @@ function escapeHtml(raw: string): string {
 
 export async function sendEmail(payload: EmailPayload): Promise<EmailSendResult> {
   const resendKey = process.env['RESEND_API_KEY']?.trim();
-  const fromAddress = process.env['SMTP_FROM']?.trim() || 'SmartVerify <no-reply@smartverify.ng>';
+  const fromAddress = process.env['SMTP_FROM']?.trim() || 'SmartVarfy <no-reply@smartvarfy.com.ng>';
 
   // 1. Prefer Resend HTTP API when configured
   if (resendKey) {
@@ -117,22 +117,22 @@ export function buildVerificationEmail(params: {
   const text = [
     `Hello ${params.fullName || 'there'},`,
     '',
-    `Your SmartVerify verification code is: ${params.otpCode}`,
+    `Your SmartVarfy verification code is: ${params.otpCode}`,
     ...(params.verifyUrl ? ['', `Or click this link to verify your email:`, params.verifyUrl] : []),
     '',
     'This verification expires in 20 minutes. If you did not request this, you can safely ignore this message.',
     '',
-    '— SmartVerify',
+    '— SmartVarfy',
   ].join('\n');
 
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
       <div style="background: #083D1F; padding: 20px 24px; color: #ffffff;">
-        <h1 style="margin: 0; font-size: 18px; letter-spacing: -0.01em;">SmartVerify</h1>
+        <h1 style="margin: 0; font-size: 18px; letter-spacing: -0.01em;">SmartVarfy</h1>
       </div>
       <div style="padding: 24px; color: #0f172a; line-height: 1.5; font-size: 14px;">
         <p style="margin-top: 0;">Hello ${safeName},</p>
-        <p>Use the 6-digit code below to verify your email address on SmartVerify:</p>
+        <p>Use the 6-digit code below to verify your email address on SmartVarfy:</p>
         <div style="margin: 18px 0; padding: 14px; background: #EEF6F1; border: 1px solid #C6E0D0; border-radius: 8px; text-align: center; font-family: monospace; font-size: 26px; font-weight: 700; letter-spacing: 0.25em; color: #083D1F;">
           ${safeCode}
         </div>
@@ -149,7 +149,7 @@ export function buildVerificationEmail(params: {
   `;
 
   return {
-    subject: `${params.otpCode} is your SmartVerify verification code`,
+    subject: `${params.otpCode} is your SmartVarfy verification code`,
     text,
     html,
   };
@@ -167,23 +167,23 @@ export function buildPasswordResetEmail(params: {
   const text = [
     `Hello ${params.fullName || 'there'},`,
     '',
-    `Use this password reset token on SmartVerify:`,
+    `Use this password reset token on SmartVarfy:`,
     params.resetToken,
     ...(params.resetUrl ? ['', `Or open: ${params.resetUrl}`] : []),
     '',
     'This reset token expires in 30 minutes.',
     '',
-    '— SmartVerify',
+    '— SmartVarfy',
   ].join('\n');
 
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden;">
       <div style="background: #083D1F; padding: 20px 24px; color: #ffffff;">
-        <h1 style="margin: 0; font-size: 18px;">SmartVerify Password Reset</h1>
+        <h1 style="margin: 0; font-size: 18px;">SmartVarfy Password Reset</h1>
       </div>
       <div style="padding: 24px; color: #0f172a; line-height: 1.5; font-size: 14px;">
         <p style="margin-top: 0;">Hello ${safeName},</p>
-        <p>We received a request to reset your SmartVerify password. Copy the token below into the reset form:</p>
+        <p>We received a request to reset your SmartVarfy password. Copy the token below into the reset form:</p>
         <div style="margin: 16px 0; padding: 12px; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; font-family: monospace; font-size: 12px; word-break: break-all; color: #0f172a;">
           ${safeToken}
         </div>
@@ -200,7 +200,7 @@ export function buildPasswordResetEmail(params: {
   `;
 
   return {
-    subject: 'Reset your SmartVerify password',
+    subject: 'Reset your SmartVarfy password',
     text,
     html,
   };

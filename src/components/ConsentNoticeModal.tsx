@@ -24,7 +24,7 @@ export const ConsentNoticeModal: React.FC<ConsentNoticeModalProps> = ({ onClose 
       </div>
       <div className="p-6 space-y-4 text-sm text-slate-700 leading-relaxed">
         <p>
-          By submitting a verification, validation, clearance, or modification request on SmartVerify, you confirm that you have obtained clear authorization from the owner of the identity details being submitted.
+          By submitting a verification, validation, clearance, or modification request on SmartVarfy, you confirm that you have obtained clear authorization from the owner of the identity details being submitted.
         </p>
         <p>
           You agree to use any returned identity information strictly for the authorized purpose requested by the data owner and to handle downloaded slips responsibly.

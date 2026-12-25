@@ -53,7 +53,7 @@ export const PWAInstallButton: React.FC<Props> = ({ variant = 'light', className
               <ol className="mt-3 space-y-2 text-sm text-slate-600 list-decimal list-inside">
                 <li>Tap the <strong>Share</strong> button in the Safari toolbar.</li>
                 <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
-                <li>Tap <strong>Add</strong> to launch SmartVerify like an app.</li>
+                <li>Tap <strong>Add</strong> to launch SmartVarfy like an app.</li>
               </ol>
               <button
                 type="button"

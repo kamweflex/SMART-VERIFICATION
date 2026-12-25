@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, ShieldCheck, KeyRound, Eye, EyeOff } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark.tsx';
 import { apiRequest, setAuthToken } from '../lib/api.ts';
+import { showToast } from '../lib/buttonActivity.ts';
 
 export type AuthMode = 'login' | 'register' | 'forgot' | 'reset' | 'claim-admin';
 
@@ -66,6 +67,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           body: JSON.stringify({ email, password }),
         });
         setAuthToken(res.token);
+        showToast({ kind: 'success', title: 'Signed In', text: 'Welcome back to SmartVarfy.' });
         onSuccess();
       } else if (mode === 'register') {
         const res = await apiRequest<{ token: string; previewVerificationCode?: string }>('/api/auth/register', {
@@ -76,6 +78,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
         if (res.previewVerificationCode) {
           setInfo(`Account created! Preview email OTP code: ${res.previewVerificationCode}`);
         }
+        showToast({ kind: 'success', title: 'Account Created', text: 'Your SmartVarfy account is ready.' });
         onSuccess();
       } else if (mode === 'claim-admin') {
         const res = await apiRequest<{ token: string }>('/api/auth/claim-admin', {
@@ -83,6 +86,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           body: JSON.stringify({ fullName, email, password, setupPasscode }),
         });
         setAuthToken(res.token);
+        showToast({ kind: 'success', title: 'Admin Activated', text: 'Administrator access configured.' });
         onSuccess();
       } else if (mode === 'forgot') {
         const res = await apiRequest<{ message: string; previewResetToken?: string }>('/api/auth/forgot-password', {
@@ -90,6 +94,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           body: JSON.stringify({ email }),
         });
         setInfo(res.message);
+        showToast({ kind: 'success', text: res.message });
         if (res.previewResetToken) {
           setPreviewCode(res.previewResetToken);
           setResetToken(res.previewResetToken);
@@ -101,11 +106,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           body: JSON.stringify({ token: resetToken, newPassword: password }),
         });
         setInfo(res.message);
+        showToast({ kind: 'success', title: 'Password Updated', text: res.message });
         setPassword('');
         setMode('login');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
+      const msg = err instanceof Error ? err.message : 'Something went wrong. Please try again.';
+      setError(msg);
+      showToast({ kind: 'error', text: msg });
     } finally {
       setLoading(false);
     }
@@ -148,7 +156,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
           </div>
         </div>
 
-        <p className="relative text-xs text-slate-500">SmartVerify Platform</p>
+        <p className="relative text-xs text-slate-500">SmartVarfy Platform</p>
       </div>
 
       {/* Right Auth Form Panel */}
@@ -335,7 +343,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({
                   Forgot your password?
                 </button>
                 <p>
-                  New to SmartVerify?{' '}
+                  New to SmartVarfy?{' '}
                   <button type="button" onClick={() => { setError(null); setMode('register'); }} className="font-semibold text-[#059669] hover:underline">
                     Create customer account
                   </button>

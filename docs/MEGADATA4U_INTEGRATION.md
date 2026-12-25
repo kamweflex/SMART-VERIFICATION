@@ -1,6 +1,6 @@
 # Megadata4u integration guide
 
-Status: **Live customer & admin integration connected.** Customers can buy Data Bundles, Airtime (VTU), Cable TV (GOtv/DStv/Startimes), Electricity (Prepaid/Postpaid), and Exam PINs (WAEC/NECO/NABTEB) directly from their SmartVerify wallet with 4-digit Transaction PIN verification, idempotency protection, atomic wallet locking, and automatic refunds on definitive failed orders.
+Status: **Live customer & admin integration connected.** Customers can buy Data Bundles, Airtime (VTU), Cable TV (GOtv/DStv/Startimes), Electricity (Prepaid/Postpaid), and Exam PINs (WAEC/NECO/NABTEB) directly from their SmartVarfy wallet with 4-digit Transaction PIN verification, idempotency protection, atomic wallet locking, and automatic refunds on definitive failed orders.
 
 ## Server-side environment variables
 Configure strictly in **Settings → Secrets** (never in `VITE_*`, browser code, Android assets, or Git):
@@ -27,4 +27,4 @@ Configure strictly in **Settings → Secrets** (never in `VITE_*`, browser code,
 ## Safety rules
 - Prices for data plans, cable packages, and exam PINs are always looked up from Megadata4u's live catalog on the server—browser-supplied prices are never trusted.
 - Outbound purchases are never auto-retried; ambiguous network timeouts stay `pending` instead of risking double charges or premature refunds.
-- SmartVerify customer wallet, Paystack deposits, Dedicated Virtual Accounts, and Hubbu identity verification remain intact and separate from the Megadata4u provider wallet.
+- SmartVarfy customer wallet, Paystack deposits, Dedicated Virtual Accounts, and Hubbu identity verification remain intact and separate from the Megadata4u provider wallet.

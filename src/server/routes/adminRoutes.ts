@@ -1,12 +1,17 @@
 import { Router } from 'express';
-import { asc, desc, eq, ilike, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, ne, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/index.ts';
 import {
+  admins,
   apiConfigurations,
   apiRequestLogs,
   auditLogs,
+  notifications,
   paymentTransactions,
+  permissions,
+  rolePermissions,
+  roles,
   users,
   verificationRequests,
   verificationServices,
@@ -16,11 +21,12 @@ import {
 import { ensureSystemSeeded } from '../../db/seed.ts';
 import { requireAdmin, type AuthRequest } from '../auth.ts';
 import { createNotification, writeAuditLog } from '../audit.ts';
-import { encryptSecret, generateReference } from '../crypto.ts';
+import { encryptSecret, generateReference, hashPassword } from '../crypto.ts';
 import { getPaystackConfig } from '../paymentAdapter.ts';
 import {
   fetchLiveProviderBalance,
   getActiveProviderConfig,
+  probeMappedProviderRoutes,
   runProviderHealthCheck,
   validateProviderBaseUrl,
 } from '../verificationAdapter.ts';
@@ -261,7 +267,7 @@ router.post('/customers/:id/wallet-adjust', requireAdmin('finance:manage'), asyn
       await createNotification({
         userId: targetUserId,
         title: result.deltaKobo > 0 ? 'Wallet Credited by Admin' : 'Wallet Adjusted by Admin',
-        message: `Your SmartVerify balance was updated from ₦${(result.beforeKobo / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })} to ₦${(result.afterKobo / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })}. Reason: ${parsed.data.reason}`,
+        message: `Your SmartVarfy balance was updated from ₦${(result.beforeKobo / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })} to ₦${(result.afterKobo / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })}. Reason: ${parsed.data.reason}`,
         type: result.deltaKobo > 0 ? 'success' : 'warning',
       });
 
@@ -402,7 +408,13 @@ router.get('/verifications', requireAdmin('verifications:read'), async (req, res
 
     const filtered = rows.filter((r) => {
       if (category && category !== 'ALL' && r.serviceCategory !== category) return false;
-      if (status && status !== 'all' && r.status !== status) return false;
+      if (status && status !== 'all') {
+        if (status === 'pending') {
+          if (!['pending', 'processing', 'needs_reconciliation'].includes(r.status)) return false;
+        } else if (r.status !== status) {
+          return false;
+        }
+      }
       return true;
     });
 
@@ -410,6 +422,88 @@ router.get('/verifications', requireAdmin('verifications:read'), async (req, res
   } catch (error) {
     console.error('Admin verifications error:', error instanceof Error ? error.message : 'unknown');
     res.status(500).json({ error: 'Unable to load verification requests.' });
+  }
+});
+
+// Admin manual resolution of pending / needs_reconciliation verification requests
+router.post('/verifications/:reference/resolve', requireAdmin('verifications:read'), async (req: AuthRequest, res) => {
+  const schema = z.object({
+    action: z.enum(['approve', 'fail']),
+    note: z.string().trim().max(240).optional(),
+  });
+  const parsed = schema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid resolution request.' });
+    return;
+  }
+
+  const ref = String(req.params.reference || '').trim();
+  if (!ref) {
+    res.status(400).json({ error: 'Missing verification reference.' });
+    return;
+  }
+
+  try {
+    const [verReq] = await db
+      .select()
+      .from(verificationRequests)
+      .where(eq(verificationRequests.reference, ref))
+      .limit(1);
+
+    if (!verReq) {
+      res.status(404).json({ error: 'Verification request not found.' });
+      return;
+    }
+
+    if (!['pending', 'processing', 'needs_reconciliation'].includes(verReq.status)) {
+      res.status(409).json({ error: `Request is already ${verReq.status}.` });
+      return;
+    }
+
+    const isApprove = parsed.data.action === 'approve';
+    const nextStatus = isApprove ? 'succeeded' : 'failed';
+    const note =
+      parsed.data.note?.trim() ||
+      (isApprove ? 'Approved by admin review.' : 'Marked failed by admin review.');
+
+    await db
+      .update(verificationRequests)
+      .set({
+        status: nextStatus,
+        providerStatus: isApprove ? 'ADMIN_APPROVED' : 'ADMIN_FAILED',
+        errorMessage: isApprove ? null : note,
+        completedAt: new Date(),
+      })
+      .where(eq(verificationRequests.id, verReq.id));
+
+    await createNotification({
+      userId: verReq.userId,
+      title: isApprove ? 'Admin Update: Request Approved' : 'Admin Update: Request Closed',
+      message: `Reference ${verReq.reference} was marked ${isApprove ? 'approved' : 'failed'} by admin. ${note}`,
+      type: isApprove ? 'success' : 'warning',
+    });
+
+    await writeAuditLog({
+      actorUserId: req.authUser!.id,
+      actorRole: req.authUser!.admin?.roleName || 'admin',
+      action: isApprove ? 'verification.admin_approved' : 'verification.admin_failed',
+      resourceType: 'verification_request',
+      resourceId: verReq.reference,
+      details: { previousStatus: verReq.status, nextStatus, note },
+      req,
+    });
+
+    res.json({
+      ok: true,
+      reference: verReq.reference,
+      status: nextStatus,
+      message: isApprove
+        ? `Verification ${verReq.reference} approved.`
+        : `Verification ${verReq.reference} marked failed.`,
+    });
+  } catch (error) {
+    console.error('Admin resolve verification error:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Unable to update verification status.' });
   }
 });
 
@@ -579,13 +673,26 @@ router.put('/api-config', requireAdmin('api_config:manage'), async (req: AuthReq
     }
 
     const [existing] = await db.select().from(apiConfigurations).orderBy(desc(apiConfigurations.id)).limit(1);
+    const existingMappings =
+      existing?.endpointMappingsJson &&
+      typeof existing.endpointMappingsJson === 'object' &&
+      !Array.isArray(existing.endpointMappingsJson)
+        ? (existing.endpointMappingsJson as Record<string, unknown>)
+        : {};
+    const nextMappings: Record<string, unknown> = { ...(parsed.data.endpointMappings || {}) };
+    for (const [key, value] of Object.entries(existingMappings)) {
+      if (/^__.*__$/.test(key) && value !== undefined) {
+        nextMappings[key] = value;
+      }
+    }
+
     const updateData: Record<string, unknown> = {
       providerName: parsed.data.providerName || 'Hubbu',
       baseUrl: urlCheck.normalized || '',
       environment: parsed.data.environment,
       authHeaderType: parsed.data.authHeaderType,
       authHeaderName: parsed.data.authHeaderName || 'Authorization',
-      endpointMappingsJson: parsed.data.endpointMappings || {},
+      endpointMappingsJson: nextMappings,
       timeoutMs: parsed.data.timeoutMs,
       maxRetries: parsed.data.maxRetries,
       paymentGatewayProvider: 'paystack',
@@ -671,6 +778,37 @@ router.post('/api-config/health-check', requireAdmin('api_config:manage'), async
   } catch (error) {
     console.error('Health check error:', error instanceof Error ? error.message : 'unknown');
     res.status(500).json({ error: 'Unable to run API health check.' });
+  }
+});
+
+router.post('/api-config/probe-routes', requireAdmin('api_config:manage'), async (req, res) => {
+  const schema = z.object({
+    endpointMappings: z
+      .record(
+        z.string(),
+        z.object({
+          path: z.string().trim().max(200),
+          method: z.enum(['POST', 'GET']).optional().default('POST'),
+        }),
+      )
+      .optional(),
+  });
+  const parsed = schema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid endpoint mapping payload.' });
+    return;
+  }
+
+  try {
+    const report = await probeMappedProviderRoutes(parsed.data.endpointMappings);
+    if (!report.ok) {
+      res.status(400).json({ error: 'Configure a valid HTTPS Hubbu API base URL first.' });
+      return;
+    }
+    res.json(report);
+  } catch (error) {
+    console.error('Probe routes error:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Unable to check provider routes right now.' });
   }
 });
 
@@ -858,7 +996,7 @@ router.get('/finance/export.csv', requireAdmin('finance:manage'), async (_req, r
     ];
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="smartverify-financial-report.csv"');
+    res.setHeader('Content-Disposition', 'attachment; filename="smartvarfy-financial-report.csv"');
     res.send(lines.join('\n'));
   } catch (error) {
     console.error('CSV export error:', error instanceof Error ? error.message : 'unknown');
@@ -894,6 +1032,717 @@ router.get('/logs', requireAdmin('audit:read'), async (_req, res) => {
   } catch (error) {
     console.error('Admin logs error:', error instanceof Error ? error.message : 'unknown');
     res.status(500).json({ error: 'Unable to load logs.' });
+  }
+});
+
+// Admin Notification Bell Feed
+router.get('/notifications', requireAdmin(), async (req: AuthRequest, res) => {
+  try {
+    const rows = await db
+      .select({
+        id: notifications.id,
+        title: notifications.title,
+        message: notifications.message,
+        type: notifications.type,
+        isRead: notifications.isRead,
+        createdAt: notifications.createdAt,
+      })
+      .from(notifications)
+      .where(eq(notifications.userId, req.authUser!.id))
+      .orderBy(desc(notifications.createdAt))
+      .limit(40);
+
+    res.json({ ok: true, notifications: rows });
+  } catch (error) {
+    console.error('Admin notifications error:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Unable to load notifications.' });
+  }
+});
+
+router.post('/notifications/mark-read', requireAdmin(), async (req: AuthRequest, res) => {
+  try {
+    await db
+      .update(notifications)
+      .set({ isRead: true })
+      .where(eq(notifications.userId, req.authUser!.id));
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Admin mark notifications read error:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Unable to mark notifications as read.' });
+  }
+});
+
+// Send Admin Message to a specific customer or all customers
+router.post('/notifications/send', requireAdmin('customers:manage'), async (req: AuthRequest, res) => {
+  const schema = z.object({
+    target: z.enum(['all', 'single']),
+    userId: z.coerce.number().int().positive().optional(),
+    title: z.string().trim().min(2, 'Enter a short message title.').max(100),
+    message: z.string().trim().min(4, 'Enter your message.').max(600),
+    type: z.enum(['info', 'success', 'warning']).default('info'),
+  });
+  const parsed = schema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid message payload.' });
+    return;
+  }
+
+  try {
+    const cleanTitle = /^message from admin/i.test(parsed.data.title)
+      ? parsed.data.title
+      : `Message from Admin: ${parsed.data.title}`;
+
+    let recipientIds: number[] = [];
+    if (parsed.data.target === 'single') {
+      if (!parsed.data.userId) {
+        res.status(400).json({ error: 'Select a customer to message.' });
+        return;
+      }
+      const [userRow] = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.id, parsed.data.userId))
+        .limit(1);
+      if (!userRow) {
+        res.status(404).json({ error: 'Customer not found.' });
+        return;
+      }
+      recipientIds = [userRow.id];
+    } else {
+      const activeCustomers = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.accountRole, 'customer'));
+      recipientIds = activeCustomers.map((u) => u.id);
+    }
+
+    if (recipientIds.length === 0) {
+      res.status(400).json({ error: 'No matching recipients found.' });
+      return;
+    }
+
+    await db.insert(notifications).values(
+      recipientIds.map((uid) => ({
+        userId: uid,
+        title: cleanTitle,
+        message: parsed.data.message,
+        type: parsed.data.type,
+      })),
+    );
+
+    await writeAuditLog({
+      actorUserId: req.authUser!.id,
+      actorRole: req.authUser!.admin?.roleName || 'admin',
+      action: 'admin.message_sent',
+      resourceType: 'notification',
+      resourceId: parsed.data.target === 'all' ? 'all_customers' : String(parsed.data.userId),
+      details: { recipientCount: recipientIds.length, title: cleanTitle, type: parsed.data.type },
+      req,
+    });
+
+    res.json({
+      ok: true,
+      recipientCount: recipientIds.length,
+      message: `Message sent to ${recipientIds.length} ${recipientIds.length === 1 ? 'account' : 'accounts'}.`,
+    });
+  } catch (error) {
+    console.error('Send admin message error:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Unable to send message.' });
+  }
+});
+
+// --- Admin Team & Granular Permissions Management ---
+
+async function getSystemRoleCatalog() {
+  const allPerms = await db
+    .select({ id: permissions.id, code: permissions.code, description: permissions.description })
+    .from(permissions)
+    .orderBy(asc(permissions.id));
+
+  const systemRoles = await db
+    .select({ id: roles.id, name: roles.name, description: roles.description, isSystem: roles.isSystem })
+    .from(roles)
+    .where(eq(roles.isSystem, true))
+    .orderBy(asc(roles.id));
+
+  const rolePermRows = await db
+    .select({ roleId: rolePermissions.roleId, code: permissions.code })
+    .from(rolePermissions)
+    .innerJoin(permissions, eq(rolePermissions.permissionId, permissions.id));
+
+  const permsByRole = new Map<number, string[]>();
+  for (const row of rolePermRows) {
+    const list = permsByRole.get(row.roleId) || [];
+    list.push(row.code);
+    permsByRole.set(row.roleId, list);
+  }
+
+  return {
+    allPerms,
+    systemRoles: systemRoles.map((r) => ({
+      id: r.id,
+      name: r.name,
+      description: r.description,
+      permissions: (permsByRole.get(r.id) || []).sort(),
+    })),
+    permsByRole,
+  };
+}
+
+async function resolveRoleIdForAdminPermissions(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  userId: number,
+  selectedCodes: string[],
+  permCodeToId: Map<string, number>,
+  preferredRoleName?: string,
+): Promise<{ roleId: number; roleName: string }> {
+  const normalizedTarget = [...new Set(selectedCodes)].sort();
+
+  const sysRoles = await tx
+    .select({ id: roles.id, name: roles.name })
+    .from(roles)
+    .where(eq(roles.isSystem, true));
+
+  const sysRoleIds = sysRoles.map((r) => r.id);
+  const sysPermRows =
+    sysRoleIds.length > 0
+      ? await tx
+          .select({ roleId: rolePermissions.roleId, code: permissions.code })
+          .from(rolePermissions)
+          .innerJoin(permissions, eq(rolePermissions.permissionId, permissions.id))
+          .where(inArray(rolePermissions.roleId, sysRoleIds))
+      : [];
+
+  const sysPermsMap = new Map<number, string[]>();
+  for (const row of sysPermRows) {
+    const arr = sysPermsMap.get(row.roleId) || [];
+    arr.push(row.code);
+    sysPermsMap.set(row.roleId, arr);
+  }
+
+  // If the selected permissions match a preferred system role (or any system role), reuse it
+  if (preferredRoleName) {
+    const preferred = sysRoles.find((r) => r.name.toLowerCase() === preferredRoleName.trim().toLowerCase());
+    if (preferred) {
+      const pCodes = (sysPermsMap.get(preferred.id) || []).sort();
+      if (pCodes.length === normalizedTarget.length && pCodes.every((c, i) => c === normalizedTarget[i])) {
+        return { roleId: preferred.id, roleName: preferred.name };
+      }
+    }
+  }
+
+  for (const sr of sysRoles) {
+    const pCodes = (sysPermsMap.get(sr.id) || []).sort();
+    if (pCodes.length === normalizedTarget.length && pCodes.every((c, i) => c === normalizedTarget[i])) {
+      return { roleId: sr.id, roleName: sr.name };
+    }
+  }
+
+  // Otherwise upsert a dedicated non-system role strictly scoped to this admin user
+  const customRoleName = `Custom Admin #${userId}`;
+  const existing = await tx
+    .select({ id: roles.id })
+    .from(roles)
+    .where(eq(roles.name, customRoleName))
+    .limit(1);
+
+  let roleId: number;
+  if (existing.length > 0) {
+    roleId = existing[0].id;
+    await tx.delete(rolePermissions).where(eq(rolePermissions.roleId, roleId));
+  } else {
+    const [createdRole] = await tx
+      .insert(roles)
+      .values({
+        name: customRoleName,
+        description: `Custom admin permissions assigned to user #${userId}`,
+        isSystem: false,
+      })
+      .returning({ id: roles.id });
+    roleId = createdRole.id;
+  }
+
+  const valuesToInsert = normalizedTarget
+    .map((code) => permCodeToId.get(code))
+    .filter((id): id is number => typeof id === 'number')
+    .map((permissionId) => ({ roleId, permissionId }));
+
+  if (valuesToInsert.length > 0) {
+    await tx.insert(rolePermissions).values(valuesToInsert).onConflictDoNothing();
+  }
+
+  return { roleId, roleName: customRoleName };
+}
+
+async function countActiveAdminsWithManage(excludeUserId?: number): Promise<number> {
+  const rows = await db
+    .select({ userId: admins.userId })
+    .from(admins)
+    .innerJoin(rolePermissions, eq(admins.roleId, rolePermissions.roleId))
+    .innerJoin(permissions, eq(rolePermissions.permissionId, permissions.id))
+    .where(
+      excludeUserId !== undefined
+        ? and(eq(admins.isActive, true), eq(permissions.code, 'admins:manage'), ne(admins.userId, excludeUserId))
+        : and(eq(admins.isActive, true), eq(permissions.code, 'admins:manage')),
+    );
+  return new Set(rows.map((r) => r.userId)).size;
+}
+
+// List all admins, their granted permissions, permission catalog, and role presets
+router.get('/admins', requireAdmin('admins:manage'), async (_req, res) => {
+  try {
+    await ensureSystemSeeded();
+    const { allPerms, systemRoles, permsByRole } = await getSystemRoleCatalog();
+
+    const adminRows = await db
+      .select({
+        adminId: admins.id,
+        userId: users.id,
+        fullName: users.fullName,
+        email: users.email,
+        phone: users.phone,
+        accountStatus: users.accountStatus,
+        roleId: admins.roleId,
+        roleName: roles.name,
+        isSystemRole: roles.isSystem,
+        department: admins.department,
+        isActive: admins.isActive,
+        lastLoginAt: admins.lastLoginAt,
+        createdAt: admins.createdAt,
+      })
+      .from(admins)
+      .innerJoin(users, eq(admins.userId, users.id))
+      .innerJoin(roles, eq(admins.roleId, roles.id))
+      .orderBy(asc(admins.createdAt));
+
+    const result = adminRows.map((row) => ({
+      adminId: row.adminId,
+      userId: row.userId,
+      fullName: row.fullName,
+      email: row.email,
+      phone: row.phone,
+      accountStatus: row.accountStatus,
+      roleName: row.isSystemRole ? row.roleName : 'Custom Role',
+      department: row.department,
+      isActive: row.isActive,
+      permissions: (permsByRole.get(row.roleId) || []).sort(),
+      lastLoginAt: row.lastLoginAt ? row.lastLoginAt.toISOString() : null,
+      createdAt: row.createdAt.toISOString(),
+    }));
+
+    res.json({
+      admins: result,
+      permissions: allPerms.map((p) => ({ code: p.code, description: p.description })),
+      rolePresets: systemRoles.map((r) => ({
+        name: r.name,
+        description: r.description,
+        permissions: r.permissions,
+      })),
+    });
+  } catch (error) {
+    console.error('List admins error:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Unable to load administrator accounts.' });
+  }
+});
+
+// Search non-admin users eligible to be promoted to admin
+router.get('/admins/candidates', requireAdmin('admins:manage'), async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    const baseQuery = db
+      .select({
+        id: users.id,
+        fullName: users.fullName,
+        email: users.email,
+        phone: users.phone,
+        accountStatus: users.accountStatus,
+      })
+      .from(users);
+
+    const rows = q
+      ? await baseQuery
+          .where(
+            and(
+              ne(users.accountRole, 'admin'),
+              or(ilike(users.email, `%${q}%`), ilike(users.fullName, `%${q}%`), ilike(users.phone, `%${q}%`)),
+            ),
+          )
+          .orderBy(desc(users.createdAt))
+          .limit(20)
+      : await baseQuery
+          .where(ne(users.accountRole, 'admin'))
+          .orderBy(desc(users.createdAt))
+          .limit(20);
+
+    res.json({ candidates: rows });
+  } catch (error) {
+    console.error('Admin candidates error:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Unable to search customer accounts.' });
+  }
+});
+
+// Add a new admin account OR promote an existing user to admin with selected permissions
+router.post('/admins', requireAdmin('admins:manage'), async (req: AuthRequest, res) => {
+  const schema = z.discriminatedUnion('mode', [
+    z.object({
+      mode: z.literal('promote'),
+      userId: z.coerce.number().int().positive(),
+      department: z.string().trim().min(2).max(80).default('Platform Operations'),
+      rolePreset: z.string().trim().max(60).optional(),
+      permissions: z.array(z.string().trim().min(1)).min(1, 'Select at least one permission option.'),
+    }),
+    z.object({
+      mode: z.literal('create'),
+      fullName: z.string().trim().min(2, 'Enter the administrator full name.').max(100),
+      email: z.string().trim().email('Enter a valid email address.').max(160),
+      phone: z.string().trim().max(30).default(''),
+      password: z.string().min(8, 'Temporary password must be at least 8 characters.').max(128),
+      department: z.string().trim().min(2).max(80).default('Platform Operations'),
+      rolePreset: z.string().trim().max(60).optional(),
+      permissions: z.array(z.string().trim().min(1)).min(1, 'Select at least one permission option.'),
+    }),
+  ]);
+
+  const parsed = schema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid admin details.' });
+    return;
+  }
+
+  try {
+    await ensureSystemSeeded();
+    const allPerms = await db.select({ id: permissions.id, code: permissions.code }).from(permissions);
+    const permCodeToId = new Map(allPerms.map((p) => [p.code, p.id]));
+    const requestedCodes = [...new Set(parsed.data.permissions)];
+
+    const unknownCodes = requestedCodes.filter((c) => !permCodeToId.has(c));
+    if (unknownCodes.length > 0) {
+      res.status(400).json({ error: `Unknown permission option: ${unknownCodes[0]}` });
+      return;
+    }
+
+    const callerPerms = new Set(req.authUser!.admin?.permissions || []);
+    const forbiddenCodes = requestedCodes.filter((c) => !callerPerms.has(c));
+    if (forbiddenCodes.length > 0) {
+      res.status(403).json({ error: 'You cannot grant permissions that you do not hold yourself.' });
+      return;
+    }
+
+    const txResult = await db.transaction(async (tx) => {
+      let targetUserId: number;
+      let targetEmail: string;
+      let targetName: string;
+
+      if (parsed.data.mode === 'promote') {
+        const [existingUser] = await tx
+          .select({ id: users.id, email: users.email, fullName: users.fullName })
+          .from(users)
+          .where(eq(users.id, parsed.data.userId))
+          .limit(1);
+        if (!existingUser) {
+          return { error: 'Selected user account was not found.', status: 404 as const };
+        }
+        targetUserId = existingUser.id;
+        targetEmail = existingUser.email;
+        targetName = existingUser.fullName;
+
+        await tx
+          .update(users)
+          .set({ accountRole: 'admin', accountStatus: 'active', updatedAt: new Date() })
+          .where(eq(users.id, targetUserId));
+      } else {
+        const emailLower = parsed.data.email.toLowerCase();
+        const [existingEmail] = await tx
+          .select({ id: users.id })
+          .from(users)
+          .where(eq(users.email, emailLower))
+          .limit(1);
+        if (existingEmail) {
+          return { error: 'An account with this email already exists. Use "Promote Existing User" instead.', status: 409 as const };
+        }
+        const passwordHash = await hashPassword(parsed.data.password);
+        const [newUser] = await tx
+          .insert(users)
+          .values({
+            email: emailLower,
+            fullName: parsed.data.fullName,
+            phone: parsed.data.phone || '',
+            companyName: 'SmartVarfy Operations',
+            passwordHash,
+            accountRole: 'admin',
+            accountStatus: 'active',
+            emailVerified: true,
+          })
+          .returning({ id: users.id, email: users.email, fullName: users.fullName });
+        targetUserId = newUser.id;
+        targetEmail = newUser.email;
+        targetName = newUser.fullName;
+        await tx.insert(wallets).values({ userId: targetUserId, currency: 'NGN', balanceKobo: 0 });
+      }
+
+      const { roleId, roleName } = await resolveRoleIdForAdminPermissions(
+        tx,
+        targetUserId,
+        requestedCodes,
+        permCodeToId,
+        parsed.data.rolePreset,
+      );
+
+      await tx
+        .insert(admins)
+        .values({
+          userId: targetUserId,
+          roleId,
+          department: parsed.data.department,
+          isActive: true,
+        })
+        .onConflictDoUpdate({
+          target: admins.userId,
+          set: {
+            roleId,
+            department: parsed.data.department,
+            isActive: true,
+          },
+        });
+
+      return { targetUserId, targetEmail, targetName, roleName };
+    });
+
+    if ('error' in txResult) {
+      res.status(txResult.status ?? 400).json({ error: txResult.error });
+      return;
+    }
+
+    await writeAuditLog({
+      actorUserId: req.authUser!.id,
+      actorRole: req.authUser!.admin?.roleName || 'admin',
+      action: parsed.data.mode === 'promote' ? 'admin.promoted' : 'admin.created',
+      resourceType: 'admin',
+      resourceId: String(txResult.targetUserId),
+      details: {
+        email: txResult.targetEmail,
+        department: parsed.data.department,
+        role: txResult.roleName,
+        permissions: requestedCodes,
+      },
+      req,
+    });
+
+    await createNotification({
+      userId: txResult.targetUserId,
+      title: 'Message from Admin: Admin Access Granted',
+      message: `Your account has been granted administrator access (${requestedCodes.length} permission${requestedCodes.length === 1 ? '' : 's'}) in ${parsed.data.department}.`,
+      type: 'success',
+    });
+
+    res.status(201).json({
+      ok: true,
+      userId: txResult.targetUserId,
+      message: `${txResult.targetName} now has admin access with ${requestedCodes.length} permission${requestedCodes.length === 1 ? '' : 's'}.`,
+    });
+  } catch (error) {
+    console.error('Add admin error:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Unable to save administrator access.' });
+  }
+});
+
+// Audit & update an existing admin's department, active status, and exact permission checkboxes
+router.patch('/admins/:userId', requireAdmin('admins:manage'), async (req: AuthRequest, res) => {
+  const targetUserId = Number(req.params.userId);
+  if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+    res.status(400).json({ error: 'Invalid administrator ID.' });
+    return;
+  }
+
+  const schema = z.object({
+    department: z.string().trim().min(2).max(80),
+    isActive: z.boolean(),
+    rolePreset: z.string().trim().max(60).optional(),
+    permissions: z.array(z.string().trim().min(1)).min(1, 'Select at least one permission option.'),
+  });
+
+  const parsed = schema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid admin update.' });
+    return;
+  }
+
+  try {
+    await ensureSystemSeeded();
+    const [existingAdmin] = await db
+      .select({ id: admins.id, userId: admins.userId, email: users.email, fullName: users.fullName })
+      .from(admins)
+      .innerJoin(users, eq(admins.userId, users.id))
+      .where(eq(admins.userId, targetUserId))
+      .limit(1);
+
+    if (!existingAdmin) {
+      res.status(404).json({ error: 'Administrator record not found.' });
+      return;
+    }
+
+    const allPerms = await db.select({ id: permissions.id, code: permissions.code }).from(permissions);
+    const permCodeToId = new Map(allPerms.map((p) => [p.code, p.id]));
+    const requestedCodes = [...new Set(parsed.data.permissions)];
+
+    const unknownCodes = requestedCodes.filter((c) => !permCodeToId.has(c));
+    if (unknownCodes.length > 0) {
+      res.status(400).json({ error: `Unknown permission option: ${unknownCodes[0]}` });
+      return;
+    }
+
+    const callerPerms = new Set(req.authUser!.admin?.permissions || []);
+    const forbiddenCodes = requestedCodes.filter((c) => !callerPerms.has(c));
+    if (forbiddenCodes.length > 0) {
+      res.status(403).json({ error: 'You cannot grant permissions that you do not hold yourself.' });
+      return;
+    }
+
+    const isSelf = targetUserId === req.authUser!.id;
+    const keepsManage = parsed.data.isActive && requestedCodes.includes('admins:manage');
+    if (isSelf && !keepsManage) {
+      res.status(400).json({ error: 'You cannot deactivate your own admin account or remove your own admin management permission.' });
+      return;
+    }
+
+    if (!keepsManage) {
+      const remainingManagers = await countActiveAdminsWithManage(targetUserId);
+      if (remainingManagers === 0) {
+        res.status(400).json({ error: 'At least one active administrator must keep admin management permission.' });
+        return;
+      }
+    }
+
+    const updated = await db.transaction(async (tx) => {
+      const { roleId, roleName } = await resolveRoleIdForAdminPermissions(
+        tx,
+        targetUserId,
+        requestedCodes,
+        permCodeToId,
+        parsed.data.rolePreset,
+      );
+
+      await tx
+        .update(admins)
+        .set({
+          roleId,
+          department: parsed.data.department,
+          isActive: parsed.data.isActive,
+        })
+        .where(eq(admins.userId, targetUserId));
+
+      return { roleName };
+    });
+
+    await writeAuditLog({
+      actorUserId: req.authUser!.id,
+      actorRole: req.authUser!.admin?.roleName || 'admin',
+      action: 'admin.permissions_updated',
+      resourceType: 'admin',
+      resourceId: String(targetUserId),
+      details: {
+        email: existingAdmin.email,
+        department: parsed.data.department,
+        isActive: parsed.data.isActive,
+        role: updated.roleName,
+        permissions: requestedCodes,
+      },
+      req,
+    });
+
+    await createNotification({
+      userId: targetUserId,
+      title: 'Message from Admin: Admin Permissions Updated',
+      message: parsed.data.isActive
+        ? `Your administrator permissions were updated (${requestedCodes.length} option${requestedCodes.length === 1 ? '' : 's'} enabled).`
+        : 'Your administrator access has been paused by an administrator.',
+      type: parsed.data.isActive ? 'info' : 'warning',
+    });
+
+    res.json({
+      ok: true,
+      message: `Updated ${existingAdmin.fullName} (${requestedCodes.length} permission${requestedCodes.length === 1 ? '' : 's'}).`,
+    });
+  } catch (error) {
+    console.error('Update admin error:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Unable to update administrator permissions.' });
+  }
+});
+
+// Remove admin privileges and revert account back to customer
+router.delete('/admins/:userId', requireAdmin('admins:manage'), async (req: AuthRequest, res) => {
+  const targetUserId = Number(req.params.userId);
+  if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+    res.status(400).json({ error: 'Invalid administrator ID.' });
+    return;
+  }
+
+  if (targetUserId === req.authUser!.id) {
+    res.status(400).json({ error: 'You cannot remove your own administrator access.' });
+    return;
+  }
+
+  try {
+    const [existingAdmin] = await db
+      .select({ id: admins.id, roleId: admins.roleId, email: users.email, fullName: users.fullName })
+      .from(admins)
+      .innerJoin(users, eq(admins.userId, users.id))
+      .where(eq(admins.userId, targetUserId))
+      .limit(1);
+
+    if (!existingAdmin) {
+      res.status(404).json({ error: 'Administrator record not found.' });
+      return;
+    }
+
+    const remainingManagers = await countActiveAdminsWithManage(targetUserId);
+    if (remainingManagers === 0) {
+      res.status(400).json({ error: 'Cannot remove the last active administrator with admin management access.' });
+      return;
+    }
+
+    await db.transaction(async (tx) => {
+      await tx.delete(admins).where(eq(admins.userId, targetUserId));
+      await tx
+        .update(users)
+        .set({ accountRole: 'customer', updatedAt: new Date() })
+        .where(eq(users.id, targetUserId));
+
+      // Clean up per-admin custom role if no longer used
+      const [roleRow] = await tx
+        .select({ id: roles.id, name: roles.name, isSystem: roles.isSystem })
+        .from(roles)
+        .where(eq(roles.id, existingAdmin.roleId))
+        .limit(1);
+      if (roleRow && !roleRow.isSystem && roleRow.name === `Custom Admin #${targetUserId}`) {
+        await tx.delete(roles).where(eq(roles.id, roleRow.id));
+      }
+    });
+
+    await writeAuditLog({
+      actorUserId: req.authUser!.id,
+      actorRole: req.authUser!.admin?.roleName || 'admin',
+      action: 'admin.demoted',
+      resourceType: 'admin',
+      resourceId: String(targetUserId),
+      details: { email: existingAdmin.email },
+      req,
+    });
+
+    await createNotification({
+      userId: targetUserId,
+      title: 'Message from Admin: Admin Access Removed',
+      message: 'Your administrator access was removed and your account is now a standard customer account.',
+      type: 'warning',
+    });
+
+    res.json({
+      ok: true,
+      message: `${existingAdmin.fullName} has been reverted to a standard customer account.`,
+    });
+  } catch (error) {
+    console.error('Remove admin error:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Unable to remove administrator access.' });
   }
 });
 

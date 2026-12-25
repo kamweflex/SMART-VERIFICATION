@@ -1,7 +1,7 @@
 import React from 'react';
 
 const WHATSAPP_NUMBER = '2348137663316';
-const WHATSAPP_HREF = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent('Hello SmartVerify Support, I need assistance.')}`;
+const WHATSAPP_HREF = `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent('Hello SmartVarfy Support, I need assistance.')}`;
 
 interface WhatsAppButtonProps {
   liftForMobileNav?: boolean;
@@ -14,7 +14,7 @@ export const WhatsAppButton: React.FC<WhatsAppButtonProps> = ({ liftForMobileNav
       href={WHATSAPP_HREF}
       target="_blank"
       rel="noopener noreferrer"
-      aria-label="Chat with SmartVerify on WhatsApp (+2348137663316)"
+      aria-label="Chat with SmartVarfy on WhatsApp (+2348137663316)"
       title="Chat on WhatsApp"
       className={`no-print fixed ${bottomClass} right-4 z-40 w-9 h-9 rounded-full bg-[#25D366] hover:bg-[#1FB858] text-white shadow-md hover:shadow-lg flex items-center justify-center transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-[#25D366]/50`}
     >

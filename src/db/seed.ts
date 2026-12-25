@@ -16,6 +16,7 @@ export const DEFAULT_PERMISSIONS = [
   { code: 'api_config:manage', description: 'Configure verification provider credentials and health checks' },
   { code: 'finance:manage', description: 'Inspect wallet ledger, payments, refunds, and export CSV reports' },
   { code: 'audit:read', description: 'Read platform audit logs and redacted API request logs' },
+  { code: 'admins:manage', description: 'Add, edit, audit, and assign permissions to other administrators' },
 ];
 
 export const DEFAULT_ROLES = [

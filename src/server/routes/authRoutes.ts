@@ -161,7 +161,7 @@ router.post('/claim-admin', authLimiter, async (req, res) => {
             email: emailLower,
             fullName: parsed.data.fullName,
             phone: '',
-            companyName: 'SmartVerify Operations',
+            companyName: 'SmartVarfy Operations',
             passwordHash,
             accountRole: 'admin',
             accountStatus: 'active',
@@ -270,7 +270,7 @@ router.post('/register', authLimiter, async (req, res) => {
 
       await tx.insert(notifications).values({
         userId: created.id,
-        title: 'Welcome to SmartVerify',
+        title: 'Welcome to SmartVarfy',
         message: 'Your account and NGN wallet are ready. Verify your email or phone and fund your wallet to begin authorized NIN or BVN checks.',
         type: 'info',
       });
@@ -646,7 +646,7 @@ router.get('/verify-email', async (req, res) => {
   const token = String(req.query.token || '').trim();
   const payload = verifyEmailToken(token);
   if (!payload) {
-    res.status(400).type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartVerify — Link Expired</title></head><body style="font-family:sans-serif;background:#F3F6F4;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px"><div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:32px;max-width:420px;text-align:center"><h1 style="color:#991b1b;font-size:20px;margin:0 0 10px">Verification Link Invalid or Expired</h1><p style="color:#475569;font-size:14px;line-height:1.5">Please return to SmartVerify and request a new verification email.</p><a href="/" style="display:inline-block;margin-top:16px;padding:10px 20px;background:#0D5C2F;color:#fff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:600">Return to SmartVerify</a></div></body></html>`);
+    res.status(400).type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartVarfy — Link Expired</title></head><body style="font-family:sans-serif;background:#F3F6F4;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px"><div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:32px;max-width:420px;text-align:center"><h1 style="color:#991b1b;font-size:20px;margin:0 0 10px">Verification Link Invalid or Expired</h1><p style="color:#475569;font-size:14px;line-height:1.5">Please return to SmartVarfy and request a new verification email.</p><a href="/" style="display:inline-block;margin-top:16px;padding:10px 20px;background:#0D5C2F;color:#fff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:600">Return to SmartVarfy</a></div></body></html>`);
     return;
   }
 
@@ -661,7 +661,7 @@ router.get('/verify-email', async (req, res) => {
       })
       .where(and(eq(users.id, payload.uid), eq(users.email, payload.email)));
 
-    res.status(200).type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartVerify — Email Verified</title></head><body style="font-family:sans-serif;background:#F3F6F4;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px"><div style="background:#fff;border:1px solid #C6E0D0;border-radius:14px;padding:32px;max-width:420px;text-align:center"><h1 style="color:#083D1F;font-size:22px;margin:0 0 10px">Email Verified</h1><p style="color:#334155;font-size:14px;line-height:1.5">Your email address is now verified on SmartVerify. You can close this tab or continue to your dashboard.</p><a href="/" style="display:inline-block;margin-top:18px;padding:11px 22px;background:#0D5C2F;color:#fff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:600">Open SmartVerify</a></div></body></html>`);
+    res.status(200).type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SmartVarfy — Email Verified</title></head><body style="font-family:sans-serif;background:#F3F6F4;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px"><div style="background:#fff;border:1px solid #C6E0D0;border-radius:14px;padding:32px;max-width:420px;text-align:center"><h1 style="color:#083D1F;font-size:22px;margin:0 0 10px">Email Verified</h1><p style="color:#334155;font-size:14px;line-height:1.5">Your email address is now verified on SmartVarfy. You can close this tab or continue to your dashboard.</p><a href="/" style="display:inline-block;margin-top:18px;padding:11px 22px;background:#0D5C2F;color:#fff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:600">Open SmartVarfy</a></div></body></html>`);
   } catch (error) {
     console.error('Verify email link error:', error instanceof Error ? error.message : 'unknown');
     res.status(500).send('Unable to verify email right now.');
