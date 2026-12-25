@@ -565,7 +565,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       })
       .returning({ id: walletTransactions.id });
 
-    return { ok: true as const, walletId: walletRow.id, txId: txRow.id, balanceAfter: after };
+      return { ok: true as const, walletId: walletRow.id, txId: txRow.id, balanceAfter: after };
     });
   } catch (error) {
     await releaseProviderFunding(orderReference);
