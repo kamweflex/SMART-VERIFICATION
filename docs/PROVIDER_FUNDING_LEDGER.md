@@ -1,13 +1,13 @@
-# SmartVarfy admin funding account
+# SmartVarfy provider funding accounts
 
-This is a separate central account balance shown in the admin dashboard. It is not a customer wallet and is not a live balance held by Hubbu or MEGADATA4U.
+The admin dashboard tracks separate internal funding ledgers for Hubbu and MEGADATA4U. Each provider's deposits, costs, reservations, and available balance are isolated from the other provider and from customer wallets. These are accounting balances, not live balances held by either provider.
 
-- **Credit**: record a deposit only after it is confirmed in the actual receiving bank/payment account. An external bank/payment reference is mandatory.
-- **Manual debit**: record a provider payment only after it is confirmed as paid to Hubbu or MEGADATA4U. The provider and external receipt/reference are mandatory.
+- **Credit**: record a deposit only after it is confirmed in the selected provider's actual wallet/account. An external bank/payment reference is mandatory.
+- **Manual debit**: record a cost/payment only after it is confirmed for the selected provider. The provider and external receipt/reference are mandatory.
 - **Automatic purchase accounting**: live Hubbu verification and MEGADATA4U purchase routes reserve the configured provider cost before calling the provider, settle that reservation to a ledger debit after confirmed success, and release it only after confirmed failure. Ambiguous/pending results retain the reservation.
 - **Provider costs**: Hubbu uses the service's configured `baseCostKobo`; MEGADATA4U uses catalog plan prices for data/cable/exam, the live API-user airtime percentage when supplied (otherwise face value is reserved conservatively), and face value for electricity. Customer selling prices and customer-wallet transactions remain separate.
 - Entries are append-only, references are unique, and reservations/debits share a database advisory lock to prevent concurrent overspending.
-- This account is an internal funding ledger. It does not initiate bank transfers or top up the provider account automatically; the provider must already have sufficient external balance for its API to fulfill a purchase.
+- These accounts are internal funding ledgers. It does not initiate bank transfers or top up the provider account automatically; the provider must already have sufficient external balance for its API to fulfill a purchase.
 - Existing customer wallets, Paystack customer funding, authentication data and provider adapters are preserved.
 
 ## Migrations
