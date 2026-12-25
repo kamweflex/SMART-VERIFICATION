@@ -118,12 +118,18 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [adminFundingBalanceKobo, setAdminFundingBalanceKobo] = useState<number | null>(null);
 
   useEffect(() => {
+    // Only request this privileged summary for admins who can access API configuration.
+    // Avoid expected 403 requests for other administrator roles.
+    if (!user.admin?.permissions?.includes('api_config:manage')) {
+      setAdminFundingBalanceKobo(null);
+      return;
+    }
     let active = true;
     apiRequest<{ account: { balance_kobo: number | string } }>('/api/admin/provider-funding/summary')
       .then((result) => { if (active) setAdminFundingBalanceKobo(Number(result.account.balance_kobo || 0)); })
       .catch(() => { if (active) setAdminFundingBalanceKobo(null); });
     return () => { active = false; };
-  }, []);
+  }, [user.admin?.permissions]);
   const [customers, setCustomers] = useState<CustomerSummaryRow[]>([]);
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerRoleFilter, setCustomerRoleFilter] = useState<'all' | 'customer' | 'admin'>('all');
