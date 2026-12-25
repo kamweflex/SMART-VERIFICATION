@@ -79,7 +79,7 @@ export async function settleProviderFunding(input: {
     if (reservation.status === 'settled') return;
     if (reservation.status !== 'reserved') throw new ProviderFundingError('FUNDING_RESERVATION_CONFLICT');
 
-    const ledgerReference = generateReference('PFD');
+    const ledgerReference = generateReference('WAL');
     await tx.execute(sql`
       INSERT INTO provider_funding_ledger
         (provider, entry_type, amount_kobo, reference, external_reference, note, created_by)
