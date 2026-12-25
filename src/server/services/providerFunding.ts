@@ -41,9 +41,9 @@ export async function reserveProviderFunding(input: {
 
     const balance = await tx.execute(sql`
       SELECT
-        COALESCE((SELECT SUM(amount_kobo) FROM provider_funding_ledger WHERE entry_type = 'credit'), 0)
-        - COALESCE((SELECT SUM(amount_kobo) FROM provider_funding_ledger WHERE entry_type = 'debit'), 0)
-        - COALESCE((SELECT SUM(amount_kobo) FROM provider_funding_reservations WHERE status = 'reserved'), 0)
+        COALESCE((SELECT SUM(amount_kobo) FROM provider_funding_ledger WHERE provider = ${input.provider} AND entry_type = 'credit'), 0)
+        - COALESCE((SELECT SUM(amount_kobo) FROM provider_funding_ledger WHERE provider = ${input.provider} AND entry_type = 'debit'), 0)
+        - COALESCE((SELECT SUM(amount_kobo) FROM provider_funding_reservations WHERE provider = ${input.provider} AND status = 'reserved'), 0)
         AS available_kobo
     `);
     if (Number(balance.rows[0]?.available_kobo ?? 0) < input.amountKobo) {
