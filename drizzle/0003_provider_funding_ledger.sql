@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS provider_funding_ledger (
   entry_type text NOT NULL CHECK (entry_type IN ('credit', 'debit')),
   amount_kobo integer NOT NULL CHECK (amount_kobo > 0),
   reference text NOT NULL UNIQUE,
-  external_reference text,
+  external_reference text NOT NULL UNIQUE,
   note text NOT NULL,
   created_by integer NOT NULL REFERENCES users(id),
   created_at timestamptz NOT NULL DEFAULT now(),
