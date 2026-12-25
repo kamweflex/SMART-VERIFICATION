@@ -518,7 +518,12 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
   }
 
   // Step 1: Atomically lock wallet & reserve debit as pending.
-  const reservation = await db.transaction(async (tx) => {
+  // The wallet transaction's unique idempotency key is the final concurrency guard.
+  // If another request wins the race after the initial lookup, release this request's
+  // provider reservation and return the winner's transaction instead of leaking funds.
+  let reservation: Awaited<ReturnType<typeof db.transaction>> extends never ? never : any;
+  try {
+    reservation = await db.transaction(async (tx) => {
     const locked = await tx.execute(
       sql`SELECT id, balance_kobo, total_spent_kobo FROM wallets WHERE user_id = ${userId} FOR UPDATE`,
     );
@@ -559,7 +564,40 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       .returning({ id: walletTransactions.id });
 
     return { ok: true as const, walletId: walletRow.id, txId: txRow.id, balanceAfter: after };
-  });
+    });
+  } catch (error) {
+    await releaseProviderFunding(orderReference);
+    const pgCode = typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code)
+      : '';
+    if (pgCode === '23505') {
+      const [duplicate] = await db
+        .select({
+          reference: walletTransactions.reference,
+          status: walletTransactions.status,
+          amountKobo: walletTransactions.amountKobo,
+          description: walletTransactions.description,
+          metadataJson: walletTransactions.metadataJson,
+        })
+        .from(walletTransactions)
+        .where(and(eq(walletTransactions.userId, userId), eq(walletTransactions.idempotencyKey, debitIdempotencyKey)))
+        .limit(1);
+      if (duplicate) {
+        res.json({
+          ok: duplicate.status === 'completed',
+          duplicate: true,
+          status: duplicate.status,
+          reference: duplicate.reference,
+          amountKobo: duplicate.amountKobo,
+          description: duplicate.description,
+          metadata: duplicate.metadataJson,
+          message: 'This request was already submitted.',
+        });
+        return;
+      }
+    }
+    throw error;
+  }
 
   if (!reservation.ok) {
     await releaseProviderFunding(orderReference);
