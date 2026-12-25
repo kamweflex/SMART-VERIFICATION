@@ -148,14 +148,20 @@ export default {
     // Route only API requests to the existing backend; static pages remain on Cloudflare.
     if (incoming.pathname === "/api" || incoming.pathname.startsWith("/api/")) {
       if (!env.BACKEND_ORIGIN) {
-        return jsonError("SmartVarfy API origin is not configured in Cloudflare.", 503);
+        return jsonError("SmartVarfy API origin is not configured in Cloudflare.", 503, {
+          "x-sv-config-error": "1",
+          "x-sv-retries-exhausted": "1",
+        });
       }
 
       let origin: URL;
       try {
         origin = new URL(env.BACKEND_ORIGIN);
       } catch {
-        return jsonError("SmartVarfy API origin is incorrectly configured.", 500);
+        return jsonError("SmartVarfy API origin is incorrectly configured.", 500, {
+          "x-sv-config-error": "1",
+          "x-sv-retries-exhausted": "1",
+        });
       }
 
       if (
@@ -166,7 +172,10 @@ export default {
         origin.search ||
         origin.hash
       ) {
-        return jsonError("BACKEND_ORIGIN must be an HTTPS origin only.", 500);
+        return jsonError("BACKEND_ORIGIN must be an HTTPS origin only.", 500, {
+          "x-sv-config-error": "1",
+          "x-sv-retries-exhausted": "1",
+        });
       }
 
       const target = new URL(incoming.pathname + incoming.search, origin.origin);
@@ -178,13 +187,22 @@ export default {
       headers.set("Origin", origin.origin);
       headers.set("X-Forwarded-Host", incoming.host);
       headers.set("X-Forwarded-Proto", incoming.protocol.slice(0, -1));
+      const clientIp = request.headers.get("cf-connecting-ip");
+      if (clientIp) {
+        headers.set("X-Forwarded-For", clientIp);
+      }
 
       const isHealth = incoming.pathname === "/api/health";
       const isWebhook = incoming.pathname.startsWith("/api/webhooks/");
+      const isAuth = incoming.pathname.startsWith("/api/auth/");
+      const isPublicServices = incoming.pathname === "/api/services";
       const method = request.method.toUpperCase();
+      const isThrottledVerification =
+        (method === "POST" && incoming.pathname === "/api/customer/verifications") ||
+        incoming.pathname.startsWith("/api/v1/");
 
-      // Never throttle or delay health probes or Paystack webhooks
-      if (isHealth || isWebhook) {
+      // Never throttle or delay health probes, Paystack webhooks, login/session routes, or service catalog reads
+      if (isHealth || isWebhook || isAuth || isPublicServices) {
         const directRequest = new Request(target.toString(), {
           method,
           headers,
@@ -199,7 +217,9 @@ export default {
         method === "GET" || method === "HEAD" ? undefined : await request.arrayBuffer();
 
       const executeUpstream = () =>
-        enqueueThrottled(() => fetchWithRetry(target.toString(), method, headers, bodyBuffer));
+        isThrottledVerification
+          ? enqueueThrottled(() => fetchWithRetry(target.toString(), method, headers, bodyBuffer))
+          : fetchWithRetry(target.toString(), method, headers, bodyBuffer);
 
       // Collapse simultaneous duplicate verification POSTs inside the same isolate
       const isVerificationPost =

@@ -93,18 +93,29 @@ export async function apiRequest<T = unknown>(
         const contentType = res.headers.get('content-type') || '';
         const data = contentType.includes('application/json') ? await res.json() : {};
         const retriesExhaustedUpstream = res.headers.get('x-sv-retries-exhausted') === '1';
+        const serverError =
+          typeof (data as { error?: unknown }).error === 'string'
+            ? (data as { error: string }).error.trim()
+            : '';
+        const isConfigError =
+          res.headers.get('x-sv-config-error') === '1' ||
+          (data as { code?: string }).code === 'DATABASE_INITIALIZING' ||
+          /not configured in Cloudflare|BACKEND_ORIGIN|API origin is incorrectly configured/i.test(serverError);
 
         if (!res.ok) {
-          if (!retriesExhaustedUpstream && isRetryableStatus(res.status) && attempt < maxRetries) {
+          if (!isConfigError && !retriesExhaustedUpstream && isRetryableStatus(res.status) && attempt < maxRetries) {
             retryOptions.onRetry?.(attempt + 1, maxRetries, 'Please wait, verifying...');
             await sleep(RETRY_DELAYS_MS[attempt]);
             continue;
           }
 
           finishActivity(false);
-          const message = isRetryableStatus(res.status)
-            ? HIGH_TRAFFIC_MESSAGE
-            : (data as { error?: string }).error || `Request failed (${res.status})`;
+          const message =
+            isConfigError && serverError
+              ? serverError
+              : isRetryableStatus(res.status)
+                ? HIGH_TRAFFIC_MESSAGE
+                : serverError || `Request failed (${res.status})`;
           throw new ApiError(message, res.status, data as Record<string, unknown>);
         }
 
