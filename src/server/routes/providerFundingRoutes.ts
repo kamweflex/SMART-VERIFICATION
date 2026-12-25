@@ -57,7 +57,7 @@ router.get('/summary', requireAdmin('api_config:manage'), async (_req, res) => {
       providerAccounts: byProvider,
       entries: entries.rows,
       reservations: reservations.rows,
-      notice: 'Separate provider funding ledgers. Each available balance excludes reservations for that provider's in-flight purchases; the ledger does not itself transfer money or expose provider credentials.',
+      notice: "Separate provider funding ledgers. Each available balance excludes reservations for that provider's in-flight purchases; the ledger does not itself transfer money or expose provider credentials.",
     });
   } catch (error) {
     console.error('Admin funding account summary failed:', error instanceof Error ? error.message : 'unknown');
