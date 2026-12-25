@@ -10,8 +10,7 @@ CREATE TABLE IF NOT EXISTS provider_funding_ledger (
   external_reference text NOT NULL UNIQUE,
   note text NOT NULL,
   created_by integer NOT NULL REFERENCES users(id),
-  created_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT provider_funding_provider_by_type CHECK (provider IN ('hubbu', 'megadata4u'))
+  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS provider_funding_ledger_provider_created_idx
   ON provider_funding_ledger(provider, created_at DESC);
