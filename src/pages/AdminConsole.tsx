@@ -115,7 +115,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     providerName: 'Unconfigured Provider',
   });
   const [dailySeries, setDailySeries] = useState<Array<{ day: string; total: number; succeeded: number; revenue_kobo: number }>>([]);
+  const [adminFundingBalanceKobo, setAdminFundingBalanceKobo] = useState<number | null>(null);
 
+  useEffect(() => {
+    let active = true;
+    apiRequest<{ account: { balance_kobo: number | string } }>('/api/admin/provider-funding/summary')
+      .then((result) => { if (active) setAdminFundingBalanceKobo(Number(result.account.balance_kobo || 0)); })
+      .catch(() => { if (active) setAdminFundingBalanceKobo(null); });
+    return () => { active = false; };
+  }, []);
   const [customers, setCustomers] = useState<CustomerSummaryRow[]>([]);
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerRoleFilter, setCustomerRoleFilter] = useState<'all' | 'customer' | 'admin'>('all');
@@ -743,6 +751,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   <p className="mt-1.5 font-mono text-2xl font-semibold text-emerald-700 tabular-nums">{formatNaira(overview.totalFundedKobo)}</p>
                   <p className="mt-1 text-xs text-slate-500">Liability: {formatNaira(overview.totalWalletLiabilityKobo)}</p>
                 </div>
+                <button type="button" onClick={() => navigateTab("funding")} className="rounded-xl bg-white border border-emerald-200 hover:border-emerald-500 hover:shadow-sm p-4 text-left transition-all">
+                  <p className="text-xs text-slate-500">Admin Funding Account</p>
+                  <p className="mt-1.5 font-mono text-2xl font-semibold text-[#083D1F] tabular-nums">{adminFundingBalanceKobo === null ? "—" : formatNaira(adminFundingBalanceKobo)}</p>
+                  <p className="mt-1 text-xs text-emerald-700">Separate from customer wallets · Manage →</p>
+                </button>
               </div>
 
               {/* Clickable Verification Status Cards */}
