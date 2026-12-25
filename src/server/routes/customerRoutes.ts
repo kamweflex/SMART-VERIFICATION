@@ -1325,6 +1325,21 @@ router.post('/customer/verifications/:reference/reconcile', requireAuth, async (
         return;
       }
 
+      // Provider success is already confirmed. Ensure its funding reservation is
+      // settled even when the original request crashed before wallet settlement.
+      // Legacy requests may predate the funding ledger, so tolerate only a missing reservation.
+      try {
+        await settleProviderFunding({
+          purchaseReference: verReq.reference,
+          actorUserId: userId,
+          note: `Recovered confirmed Hubbu verification ${verReq.reference}`,
+        });
+      } catch (fundingError) {
+        if (!(fundingError instanceof ProviderFundingError) || fundingError.message !== 'FUNDING_RESERVATION_NOT_FOUND') {
+          throw fundingError;
+        }
+      }
+
       const settlement = await db.transaction(async (tx) => {
         const requestRows = await tx.execute(sql`SELECT status, wallet_transaction_id, idempotency_key FROM verification_requests WHERE id = ${verReq.id} FOR UPDATE`);
         const lockedReq = requestRows.rows[0] as { status: string; wallet_transaction_id: number | null; idempotency_key: string | null } | undefined;
