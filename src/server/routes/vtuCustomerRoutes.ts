@@ -30,6 +30,21 @@ import { ProviderFundingError, reserveProviderFunding, releaseProviderFunding, s
 
 const router = Router();
 
+// Provider API-user airtime prices are percentages of face value (e.g. 98 means 98%).
+// If the live catalog omits a network's percentage, reserve face value conservatively.
+function megadata4uAirtimeProviderCostKobo(
+  amountNaira: number,
+  network: string,
+  percentages: Record<string, unknown> | null | undefined,
+): number {
+  const raw = percentages?.[network] ?? percentages?.[network.toLowerCase()];
+  const parsed = typeof raw === 'string' ? Number(raw.replace('%', '').trim()) : Number(raw);
+  const percent = Number.isFinite(parsed) && parsed > 0 && parsed <= 100
+    ? parsed
+    : 100;
+  return Math.max(1, Math.round(amountNaira * 100 * percent / 100));
+}
+
 const vtuPurchaseLimiter = createRateLimiter({
   windowMs: 60 * 1000,
   maxRequests: 15,
@@ -352,8 +367,17 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
   let metaDetails: Record<string, unknown> = { provider: 'megadata4u', serviceType: input.serviceType };
 
   if (input.serviceType === 'airtime') {
+    const airtimeCatalog = await fetchMegadata4uCatalog(false);
+    if (!airtimeCatalog.ok || !airtimeCatalog.catalog) {
+      res.status(502).json({ error: 'Service is temporarily busy. Please try again in a few minutes.' });
+      return;
+    }
     chargeKobo = computeAirtimeSellingPriceKobo(pricing, input.amountNaira);
-    providerCostKobo = input.amountNaira * 100;
+    providerCostKobo = megadata4uAirtimeProviderCostKobo(
+      input.amountNaira,
+      input.network,
+      airtimeCatalog.catalog.airtimePercentages,
+    );
     endpointPath = '/api/topup/';
     providerPayload = {
       network: NETWORK_IDS[input.network as VtuNetwork],
