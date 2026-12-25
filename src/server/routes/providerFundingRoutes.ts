@@ -96,13 +96,13 @@ router.post('/entries', requireAdmin('api_config:manage'), async (req, res) => {
         VALUES
           (${parsed.data.provider || null}, ${parsed.data.entryType}, ${amountKobo},
            ${reference}, ${externalReference}, ${note}, ${authReq.authUser!.id})
-        ON CONFLICT (reference) DO NOTHING
+        ON CONFLICT DO NOTHING
         RETURNING id, provider, entry_type, amount_kobo, reference, external_reference, note, created_at
       `);
       return result.rows[0] || null;
     });
     if (!inserted) {
-      res.status(409).json({ error: 'That ledger reference has already been recorded.' });
+      res.status(409).json({ error: 'That internal or external transaction reference has already been recorded; duplicate funding entries are blocked.' });
       return;
     }
     res.status(201).json({
