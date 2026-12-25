@@ -3,6 +3,9 @@
   "name": "smart-verification",
   "main": "./cloudflare/worker.ts",
   "compatibility_date": "2026-12-25",
+  "vars": {
+    "BACKEND_ORIGIN": "https://smartvarfy.ai.studio"
+  },
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
