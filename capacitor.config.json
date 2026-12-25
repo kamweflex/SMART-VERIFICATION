@@ -1,6 +1,6 @@
 {
-  "appId": "ng.smartverify.app",
-  "appName": "SmartVerify",
+  "appId": "ng.smartvarfy.app",
+  "appName": "SmartVarfy",
   "webDir": "dist",
   "server": {
     "androidScheme": "https",

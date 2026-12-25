@@ -110,7 +110,7 @@ $result = json_decode(curl_exec($ch), true);`,
         <p className="text-xs font-medium text-emerald-200">Developer REST API · /api/v1</p>
         <h2 className="mt-1 font-display text-2xl font-bold">Integrate NIN, BVN, CAC &amp; Modifications</h2>
         <p className="mt-2 text-sm text-emerald-50/90 max-w-2xl">
-          Connect your apps, mobile builds, or partner platforms directly to your SmartVerify wallet. Every request routes through our centralized backend adapter with your upstream provider key kept strictly hidden on the server.
+          Connect your apps, mobile builds, or partner platforms directly to your SmartVarfy wallet. Every request routes through our centralized backend adapter with your upstream provider key kept strictly hidden on the server.
         </p>
         <p className="mt-3 font-mono text-xs text-emerald-200">Base URL: <span className="text-white">{origin}/api/v1</span></p>
       </div>

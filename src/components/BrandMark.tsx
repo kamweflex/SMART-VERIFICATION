@@ -26,7 +26,7 @@ export const BrandMark: React.FC<BrandMarkProps> = ({ tone = 'light', className 
         />
       </svg>
       <span className={`font-display text-lg font-bold tracking-tight ${textColor}`}>
-        SmartVerify
+        SmartVarfy
       </span>
     </span>
   );

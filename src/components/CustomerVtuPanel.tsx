@@ -3,21 +3,35 @@ import {
   CheckCircle2,
   CircleAlert,
   Clock3,
-  Globe,
-  GraduationCap,
-  History,
   RefreshCw,
   ShieldCheck,
-  Smartphone,
-  Tv,
   Wallet,
-  Zap,
 } from 'lucide-react';
 import { apiRequest, formatDateTime, formatNaira, generateIdempotencyKey } from '../lib/api.ts';
+import { showToast } from '../lib/buttonActivity.ts';
 
 type VtuTab = 'data' | 'airtime' | 'cable' | 'electricity' | 'exam' | 'history';
 type NetworkCode = 'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE';
 type CableCode = 'GOTV' | 'DSTV' | 'STARTIME';
+
+const NETWORK_LOGOS: Record<NetworkCode, string> = {
+  MTN: '/assets/vtu/mtn.png',
+  AIRTEL: '/assets/vtu/airtel.png',
+  GLO: '/assets/vtu/glo.png',
+  '9MOBILE': '/assets/vtu/9mobile.png',
+};
+
+const CABLE_LOGOS: Record<CableCode, string> = {
+  DSTV: '/assets/vtu/dstv.png',
+  GOTV: '/assets/vtu/gotv.png',
+  STARTIME: '/assets/vtu/startimes.png',
+};
+
+const EXAM_LOGOS: Record<'WAEC' | 'NECO' | 'NABTEB', string> = {
+  WAEC: '/assets/vtu/waec.png',
+  NECO: '/assets/vtu/neco.png',
+  NABTEB: '/assets/vtu/nabteb.png',
+};
 
 interface DataPlan {
   id: number;
@@ -51,6 +65,10 @@ interface CatalogData {
   dataPlans: Record<NetworkCode, DataPlan[]>;
   cablePlans: { GOTV: CablePlan[]; DSTV: CablePlan[]; STARTIMES: CablePlan[] };
   examPrices: Record<string, { amount: number; priceKobo: number }>;
+  pricingRules?: {
+    airtimePercent: number;
+    electricityFeeKobo: number;
+  };
 }
 
 interface OrderRow {
@@ -91,13 +109,37 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [catalogError, setCatalogError] = useState('');
-  const [feedback, setFeedback] = useState<{
+  const [feedback, setFeedbackState] = useState<{
     kind: 'success' | 'warning' | 'error';
     text: string;
     token?: string | null;
     pins?: string | null;
     reference?: string;
   } | null>(null);
+  const setFeedback = useCallback((next: {
+    kind: 'success' | 'warning' | 'error';
+    text: string;
+    token?: string | null;
+    pins?: string | null;
+    reference?: string;
+  } | null) => {
+    setFeedbackState(next);
+    if (next) {
+      showToast({
+        kind: next.kind,
+        text: next.text,
+        skipInline: true,
+        bellCategory: 'purchase',
+        saveToBell: false,
+        title:
+          next.kind === 'success'
+            ? 'Purchase Successful'
+            : next.kind === 'warning'
+              ? 'Order Processing'
+              : 'Purchase Update',
+      });
+    }
+  }, []);
 
   // Shared PIN
   const [transactionPin, setTransactionPin] = useState('');
@@ -307,15 +349,22 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
     }
   };
 
+  const airtimePercent = catalog?.pricingRules?.airtimePercent ?? 0;
+  const electricityFeeKobo = catalog?.pricingRules?.electricityFeeKobo ?? 0;
+
   const activeAmountKobo =
     subTab === 'data'
       ? selectedDataPlan?.priceKobo || 0
       : subTab === 'airtime'
-        ? (Number(airtimeAmount) || 0) * 100
+        ? (Number(airtimeAmount) || 0) > 0
+          ? Math.max(100, Math.round((Number(airtimeAmount) || 0) * 100 * (1 + airtimePercent / 100)))
+          : 0
         : subTab === 'cable'
           ? selectedCablePlan?.priceKobo || 0
           : subTab === 'electricity'
-            ? (Number(electricityAmount) || 0) * 100
+            ? (Number(electricityAmount) || 0) > 0
+              ? (Number(electricityAmount) || 0) * 100 + electricityFeeKobo
+              : 0
             : subTab === 'exam'
               ? (selectedExamPrice?.priceKobo || 0) * examQty
               : 0;
@@ -324,9 +373,9 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#0D5C2F]">SmartVerify VTU</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#0D5C2F]">Virtual Purchases</p>
           <h2 className="mt-1 font-display text-2xl font-bold text-[#083D1F] sm:text-3xl">Data, airtime &amp; bill payments</h2>
-          <p className="mt-1 text-sm text-slate-600">Instant top-ups funded directly from your SmartVerify wallet.</p>
+          <p className="mt-1 text-sm text-slate-600">Instant top-ups funded directly from your SmartVarfy wallet.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -375,14 +424,13 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
 
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
         {([
-          { id: 'data', label: 'Data Bundles', icon: Globe },
-          { id: 'airtime', label: 'Airtime', icon: Smartphone },
-          { id: 'cable', label: 'Cable TV', icon: Tv },
-          { id: 'electricity', label: 'Electricity', icon: Zap },
-          { id: 'exam', label: 'Exam PINs', icon: GraduationCap },
-          { id: 'history', label: `My Orders (${orders.length})`, icon: History },
+          { id: 'data', label: 'Data Bundles', imageSrc: '/assets/services/data.png' },
+          { id: 'airtime', label: 'Airtime', imageSrc: '/assets/services/airtime.png' },
+          { id: 'cable', label: 'Cable TV', imageSrc: '/assets/services/cable.png' },
+          { id: 'electricity', label: 'Electricity', imageSrc: '/assets/services/electricity.png' },
+          { id: 'exam', label: 'Exam PINs', imageSrc: '/assets/services/exam.png' },
+          { id: 'history', label: `My Orders (${orders.length})`, imageSrc: '/assets/services/vtu-orders.png' },
         ] as const).map((item) => {
-          const Icon = item.icon;
           const active = subTab === item.id;
           return (
             <button
@@ -392,54 +440,20 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
                 setSubTab(item.id);
                 setFeedback(null);
               }}
-              className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+              className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                 active
                   ? 'bg-[#083D1F] text-white'
                   : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
               }`}
             >
-              <Icon className="h-3.5 w-3.5" /> {item.label}
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-white p-0.5 overflow-hidden">
+                <img src={item.imageSrc} alt="" className="h-full w-full object-contain" />
+              </span>
+              {item.label}
             </button>
           );
         })}
       </div>
-
-      {feedback && (
-        <div
-          role={feedback.kind === 'error' ? 'alert' : 'status'}
-          className={`rounded-xl border p-4 text-sm ${
-            feedback.kind === 'success'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
-              : feedback.kind === 'warning'
-                ? 'border-amber-200 bg-amber-50 text-amber-950'
-                : 'border-red-200 bg-red-50 text-red-950'
-          }`}
-        >
-          <div className="flex items-start gap-2.5">
-            {feedback.kind === 'success' ? (
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
-            ) : feedback.kind === 'warning' ? (
-              <Clock3 className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
-            ) : (
-              <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
-            )}
-            <div className="min-w-0 flex-1 space-y-1">
-              <p className="font-semibold">{feedback.text}</p>
-              {feedback.reference && <p className="text-xs opacity-80">Reference: {feedback.reference}</p>}
-              {feedback.token && (
-                <p className="mt-2 rounded-lg bg-white/80 px-3 py-2 font-mono text-sm font-bold text-[#083D1F]">
-                  Token: {feedback.token}
-                </p>
-              )}
-              {feedback.pins && (
-                <p className="mt-2 rounded-lg bg-white/80 px-3 py-2 font-mono text-sm font-bold text-[#083D1F]">
-                  PIN: {feedback.pins}
-                </p>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       {subTab !== 'history' ? (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
@@ -448,24 +462,34 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
               <div className="space-y-4">
                 <div>
                   <label className="text-xs font-semibold text-slate-700">Network</label>
-                  <div className="mt-2 grid grid-cols-4 gap-2">
-                    {(['MTN', 'AIRTEL', 'GLO', '9MOBILE'] as const).map((net) => (
-                      <button
-                        key={net}
-                        type="button"
-                        onClick={() => {
-                          setDataNetwork(net);
-                          setDataTypeFilter('ALL');
-                        }}
-                        className={`rounded-xl border py-2.5 text-xs font-bold ${
-                          dataNetwork === net
-                            ? 'border-[#0D5C2F] bg-[#EEF6F1] text-[#083D1F]'
-                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        {net}
-                      </button>
-                    ))}
+                  <div className="mt-2 grid grid-cols-4 gap-2.5">
+                    {(['MTN', 'GLO', 'AIRTEL', '9MOBILE'] as const).map((net) => {
+                      const active = dataNetwork === net;
+                      return (
+                        <button
+                          key={net}
+                          type="button"
+                          onClick={() => {
+                            setDataNetwork(net);
+                            setDataTypeFilter('ALL');
+                          }}
+                          className={`flex flex-col items-center gap-1.5 rounded-xl border p-2.5 transition-all ${
+                            active
+                              ? 'border-[#0D5C2F] bg-[#EEF6F1] ring-2 ring-[#0D5C2F]/25'
+                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                          }`}
+                        >
+                          <img
+                            src={NETWORK_LOGOS[net]}
+                            alt={net}
+                            className="h-11 w-11 rounded-lg object-cover"
+                          />
+                          <span className={`text-[11px] font-bold ${active ? 'text-[#083D1F]' : 'text-slate-600'}`}>
+                            {net === '9MOBILE' ? '9mobile' : net}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -520,21 +544,31 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
               <div className="space-y-4">
                 <div>
                   <label className="text-xs font-semibold text-slate-700">Network</label>
-                  <div className="mt-2 grid grid-cols-4 gap-2">
-                    {(['MTN', 'AIRTEL', 'GLO', '9MOBILE'] as const).map((net) => (
-                      <button
-                        key={net}
-                        type="button"
-                        onClick={() => setAirtimeNetwork(net)}
-                        className={`rounded-xl border py-2.5 text-xs font-bold ${
-                          airtimeNetwork === net
-                            ? 'border-[#0D5C2F] bg-[#EEF6F1] text-[#083D1F]'
-                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        {net}
-                      </button>
-                    ))}
+                  <div className="mt-2 grid grid-cols-4 gap-2.5">
+                    {(['MTN', 'GLO', 'AIRTEL', '9MOBILE'] as const).map((net) => {
+                      const active = airtimeNetwork === net;
+                      return (
+                        <button
+                          key={net}
+                          type="button"
+                          onClick={() => setAirtimeNetwork(net)}
+                          className={`flex flex-col items-center gap-1.5 rounded-xl border p-2.5 transition-all ${
+                            active
+                              ? 'border-[#0D5C2F] bg-[#EEF6F1] ring-2 ring-[#0D5C2F]/25'
+                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                          }`}
+                        >
+                          <img
+                            src={NETWORK_LOGOS[net]}
+                            alt={net}
+                            className="h-11 w-11 rounded-lg object-cover"
+                          />
+                          <span className={`text-[11px] font-bold ${active ? 'text-[#083D1F]' : 'text-slate-600'}`}>
+                            {net === '9MOBILE' ? '9mobile' : net}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -581,28 +615,38 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
               <div className="space-y-4">
                 <div>
                   <label className="text-xs font-semibold text-slate-700">Cable provider</label>
-                  <div className="mt-2 grid grid-cols-3 gap-2">
+                  <div className="mt-2 grid grid-cols-3 gap-3">
                     {([
-                      { code: 'GOTV', label: 'GOtv' },
                       { code: 'DSTV', label: 'DStv' },
-                      { code: 'STARTIME', label: 'Startimes' },
-                    ] as const).map((item) => (
-                      <button
-                        key={item.code}
-                        type="button"
-                        onClick={() => {
-                          setCableProvider(item.code);
-                          setCableCustomerName(null);
-                        }}
-                        className={`rounded-xl border py-2.5 text-xs font-bold ${
-                          cableProvider === item.code
-                            ? 'border-[#0D5C2F] bg-[#EEF6F1] text-[#083D1F]'
-                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
+                      { code: 'GOTV', label: 'GOtv' },
+                      { code: 'STARTIME', label: 'StarTimes' },
+                    ] as const).map((item) => {
+                      const active = cableProvider === item.code;
+                      return (
+                        <button
+                          key={item.code}
+                          type="button"
+                          onClick={() => {
+                            setCableProvider(item.code);
+                            setCableCustomerName(null);
+                          }}
+                          className={`flex flex-col items-center gap-1.5 rounded-xl border p-3 transition-all ${
+                            active
+                              ? 'border-[#0D5C2F] bg-[#EEF6F1] ring-2 ring-[#0D5C2F]/25'
+                              : 'border-slate-200 bg-white hover:bg-slate-50'
+                          }`}
+                        >
+                          <img
+                            src={CABLE_LOGOS[item.code]}
+                            alt={item.label}
+                            className="h-12 w-12 rounded-lg object-cover"
+                          />
+                          <span className={`text-xs font-bold ${active ? 'text-[#083D1F]' : 'text-slate-600'}`}>
+                            {item.label}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -737,22 +781,28 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
               <div className="space-y-4">
                 <div>
                   <label className="text-xs font-semibold text-slate-700">Exam body</label>
-                  <div className="mt-2 grid grid-cols-3 gap-2">
+                  <div className="mt-2 grid grid-cols-3 gap-3">
                     {(['WAEC', 'NECO', 'NABTEB'] as const).map((name) => {
                       const info = catalog?.examPrices?.[name];
+                      const active = examName === name;
                       return (
                         <button
                           key={name}
                           type="button"
                           onClick={() => setExamName(name)}
-                          className={`rounded-xl border p-3 text-left ${
-                            examName === name
-                              ? 'border-[#0D5C2F] bg-[#EEF6F1] text-[#083D1F]'
+                          className={`flex flex-col items-center gap-1.5 rounded-xl border p-3 text-center transition-all ${
+                            active
+                              ? 'border-[#0D5C2F] bg-[#EEF6F1] ring-2 ring-[#0D5C2F]/25'
                               : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                           }`}
                         >
-                          <p className="text-sm font-bold">{name}</p>
-                          <p className="mt-1 font-mono text-xs text-slate-600">
+                          <img
+                            src={EXAM_LOGOS[name]}
+                            alt={name}
+                            className="h-12 w-12 rounded-lg bg-white object-contain p-0.5"
+                          />
+                          <p className="text-xs font-bold text-[#083D1F]">{name}</p>
+                          <p className="font-mono text-[11px] text-slate-600">
                             {info ? `₦${info.amount.toLocaleString('en-NG')}` : '—'}
                           </p>
                         </button>
@@ -786,6 +836,18 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
                 <p className="mt-1 font-mono text-2xl font-bold text-[#083D1F] tabular-nums">
                   {formatNaira(activeAmountKobo)}
                 </p>
+                {subTab === 'airtime' && airtimePercent !== 0 && (
+                  <p className="mt-1 text-[11px] font-medium text-[#0D5C2F]">
+                    {airtimePercent < 0
+                      ? `Includes ${Math.abs(airtimePercent)}% airtime discount`
+                      : `Includes ${airtimePercent}% service fee`}
+                  </p>
+                )}
+                {subTab === 'electricity' && electricityFeeKobo > 0 && (
+                  <p className="mt-1 text-[11px] font-medium text-[#0D5C2F]">
+                    Includes {formatNaira(electricityFeeKobo)} service fee
+                  </p>
+                )}
                 <p className="mt-1 text-xs text-slate-500">Wallet balance: {formatNaira(walletBalanceKobo)}</p>
               </div>
 
@@ -805,6 +867,7 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
 
             <button
               type="button"
+              data-inline-notice="custom"
               disabled={submitting || activeAmountKobo <= 0 || !catalog}
               onClick={() => {
                 if (subTab === 'data') {
@@ -848,7 +911,46 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
             >
               {submitting ? 'Processing order…' : `Pay ${formatNaira(activeAmountKobo)}`}
             </button>
-            <p className="mt-2 text-center text-[11px] text-slate-500">
+
+            {feedback && (
+              <div
+                role={feedback.kind === 'error' ? 'alert' : 'status'}
+                aria-live="polite"
+                className={`mt-3 rounded-xl border p-3.5 text-xs ${
+                  feedback.kind === 'success'
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                    : feedback.kind === 'warning'
+                      ? 'border-amber-200 bg-amber-50 text-amber-950'
+                      : 'border-red-200 bg-red-50 text-red-950'
+                }`}
+              >
+                <div className="flex items-start gap-2">
+                  {feedback.kind === 'success' ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+                  ) : feedback.kind === 'warning' ? (
+                    <Clock3 className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                  ) : (
+                    <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+                  )}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <p className="font-semibold leading-snug">{feedback.text}</p>
+                    {feedback.reference && <p className="text-[11px] opacity-80">Reference: {feedback.reference}</p>}
+                    {feedback.token && (
+                      <p className="mt-1.5 rounded-lg bg-white/90 px-2.5 py-1.5 font-mono text-xs font-bold text-[#083D1F]">
+                        Token: {feedback.token}
+                      </p>
+                    )}
+                    {feedback.pins && (
+                      <p className="mt-1.5 rounded-lg bg-white/90 px-2.5 py-1.5 font-mono text-xs font-bold text-[#083D1F]">
+                        PIN: {feedback.pins}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <p className="mt-2.5 text-center text-[11px] text-slate-500">
               Failed orders are automatically refunded to your wallet.
             </p>
           </div>

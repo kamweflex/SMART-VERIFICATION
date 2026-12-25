@@ -243,7 +243,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         <div className="relative border-t border-white/10 bg-[#062D17]/80">
           <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-5 grid grid-cols-2 lg:grid-cols-4 gap-6 text-sm">
             <div>
-              <p className="font-mono text-base font-semibold text-white">ID &amp; VTU Services</p>
+              <p className="font-mono text-base font-semibold text-white">ID &amp; Virtual Purchases</p>
               <p className="mt-0.5 text-xs text-slate-400">NIN, BVN, Data, Airtime &amp; Bills</p>
             </div>
             <div>
@@ -342,9 +342,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             )}
             <div className="p-6 sm:p-8">
               <p className="text-xs font-medium text-slate-500">04. Data, Airtime &amp; Bill Payments</p>
-              <h3 className="mt-1 font-display text-xl font-bold text-[#0B172A]">SmartVerify VTU Services</h3>
+              <h3 className="mt-1 font-display text-xl font-bold text-[#0B172A]">Virtual Purchases</h3>
               <p className="mt-2 text-sm text-slate-600">
-                Purchase everyday digital utilities directly from your SmartVerify wallet with 4-digit PIN protection and automatic refunds on failed orders.
+                Purchase everyday digital utilities directly from your SmartVarfy wallet with 4-digit PIN protection and automatic refunds on failed orders.
               </p>
               <ul className="mt-4 space-y-2 text-sm text-slate-700">
                 <li className="flex items-center justify-between gap-4 py-1.5 border-b border-slate-100">
@@ -373,7 +373,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 onClick={() => (isAuthenticated ? onOpenDashboard() : onNavigateAuth('register'))}
                 className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-emerald-700 hover:text-emerald-900"
               >
-                {isAuthenticated ? 'Open SmartVerify VTU' : 'Create Account to Use VTU'}
+                {isAuthenticated ? 'Open Virtual Purchases' : 'Create Account for Virtual Purchases'}
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -465,7 +465,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               One platform across phones, tablets, and desktops
             </h2>
             <p className="text-slate-600 leading-relaxed">
-              Install SmartVerify directly from your browser on Android or iOS, or package the same build using the included Capacitor configuration for the Google Play Store. Both clients share the same database, authentication tokens, wallet ledger, and verification services.
+              Install SmartVarfy directly from your browser on Android or iOS, or package the same build using the included Capacitor configuration for the Google Play Store. Both clients share the same database, authentication tokens, wallet ledger, and verification services.
             </p>
             <div className="pt-2 flex flex-wrap items-center gap-3">
               <PWAInstallButton variant="light" />
@@ -573,7 +573,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="flex flex-wrap items-center gap-6 text-sm text-slate-700">
             <span className="inline-flex items-center gap-2">
               <Mail className="w-4 h-4 text-emerald-700" />
-              support@smartverify.ng
+              support@smartvarfy.com.ng
             </span>
             <a
               href="https://wa.me/2348137663316"
@@ -594,7 +594,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="space-y-1.5">
             <BrandMark tone="dark" />
             <p className="text-xs text-slate-500">
-              &copy; {new Date().getFullYear()} SmartVerify. Consent-based identity verification infrastructure.
+              &copy; {new Date().getFullYear()} SmartVarfy. Consent-based identity verification infrastructure.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-6 text-xs">

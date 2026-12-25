@@ -1,14 +1,27 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { OfflineIndicator } from './components/PWAInstallButton.tsx';
+import { ToastHost } from './components/ToastHost.tsx';
 import { WhatsAppButton } from './components/WhatsAppButton.tsx';
 import { apiRequest, setAuthToken } from './lib/api.ts';
+import { installButtonActivityListeners } from './lib/buttonActivity.ts';
 import type { UserProfile, VerificationServiceItem } from './lib/types.ts';
-import { AdminConsole } from './pages/AdminConsole.tsx';
-import { AuthPage, type AuthMode } from './pages/AuthPage.tsx';
-import { CustomerPortal } from './pages/CustomerPortal.tsx';
+import type { AuthMode } from './pages/AuthPage.tsx';
 import { LandingPage } from './pages/LandingPage.tsx';
+
+const AuthPage = lazy(() => import('./pages/AuthPage.tsx').then((m) => ({ default: m.AuthPage })));
+const CustomerPortal = lazy(() => import('./pages/CustomerPortal.tsx').then((m) => ({ default: m.CustomerPortal })));
+const AdminConsole = lazy(() => import('./pages/AdminConsole.tsx').then((m) => ({ default: m.AdminConsole })));
+
+const RouteFallback: React.FC = () => (
+  <div className="min-h-screen bg-[#083D1F] flex items-center justify-center text-white">
+    <div className="text-center space-y-3">
+      <div className="w-8 h-8 rounded-full border-2 border-emerald-300 border-t-transparent animate-spin mx-auto" />
+      <p className="text-xs text-emerald-100 font-medium">Loading SmartVarfy…</p>
+    </div>
+  </div>
+);
 
 type View = 'landing' | 'auth' | 'customer' | 'admin';
 
@@ -31,6 +44,8 @@ export default function App() {
   const registerBackHandler = useCallback((fn: (() => boolean) | null) => {
     childBackHandlerRef.current = fn;
   }, []);
+
+  useEffect(() => installButtonActivityListeners(), []);
 
   const navigateView = useCallback((nextView: View, push = true) => {
     setView(nextView);
@@ -163,7 +178,7 @@ export default function App() {
     const hasPaystackReturn = /^NT-PAY-/i.test(payRef);
     if (hasPaystackReturn) {
       try {
-        sessionStorage.setItem('smartverify_pending_paystack_ref', payRef);
+        sessionStorage.setItem('smartvarfy_pending_paystack_ref', payRef);
       } catch {
         // Ignore storage errors
       }
@@ -229,7 +244,7 @@ export default function App() {
       <div className="min-h-screen bg-[#083D1F] flex items-center justify-center text-white">
         <div className="text-center space-y-3">
           <div className="w-8 h-8 rounded-full border-2 border-emerald-300 border-t-transparent animate-spin mx-auto" />
-          <p className="text-xs text-emerald-100 font-medium">Loading SmartVerify…</p>
+          <p className="text-xs text-emerald-100 font-medium">Loading SmartVarfy…</p>
         </div>
       </div>
     );
@@ -249,41 +264,44 @@ export default function App() {
         />
       )}
 
-      {view === 'auth' && (
-        <AuthPage
-          initialMode={authMode}
-          canClaimInitialAdmin={canClaimInitialAdmin}
-          requiresSetupPasscode={requiresSetupPasscode}
-          onSuccess={handleAuthSuccess}
-          onBackHome={() => navigateView('landing', true)}
-          registerBackHandler={registerBackHandler}
-        />
-      )}
+      <Suspense fallback={<RouteFallback />}>
+        {view === 'auth' && (
+          <AuthPage
+            initialMode={authMode}
+            canClaimInitialAdmin={canClaimInitialAdmin}
+            requiresSetupPasscode={requiresSetupPasscode}
+            onSuccess={handleAuthSuccess}
+            onBackHome={() => navigateView('landing', true)}
+            registerBackHandler={registerBackHandler}
+          />
+        )}
 
-      {view === 'customer' && user && (
-        <CustomerPortal
-          user={user}
-          services={services}
-          isMockMode={isMockMode}
-          onRefreshUser={async () => { await refreshSession(false); }}
-          onLogout={handleLogout}
-          onSwitchToAdmin={user.admin ? () => navigateView('admin', true) : undefined}
-          registerBackHandler={registerBackHandler}
-        />
-      )}
+        {view === 'customer' && user && (
+          <CustomerPortal
+            user={user}
+            services={services}
+            isMockMode={isMockMode}
+            onRefreshUser={async () => { await refreshSession(false); }}
+            onLogout={handleLogout}
+            onSwitchToAdmin={user.admin ? () => navigateView('admin', true) : undefined}
+            registerBackHandler={registerBackHandler}
+          />
+        )}
 
-      {view === 'admin' && user?.admin && (
-        <AdminConsole
-          user={user}
-          onRefreshPublicServices={loadPublicServices}
-          onSwitchToCustomer={() => navigateView('customer', true)}
-          onLogout={handleLogout}
-          registerBackHandler={registerBackHandler}
-        />
-      )}
+        {view === 'admin' && user?.admin && (
+          <AdminConsole
+            user={user}
+            onRefreshPublicServices={loadPublicServices}
+            onSwitchToCustomer={() => navigateView('customer', true)}
+            onLogout={handleLogout}
+            registerBackHandler={registerBackHandler}
+          />
+        )}
+      </Suspense>
 
       <OfflineIndicator />
       <WhatsAppButton liftForMobileNav={view === 'customer'} />
+      <ToastHost />
     </>
   );
 }

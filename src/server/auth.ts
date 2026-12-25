@@ -179,7 +179,7 @@ function verifyCsrfForCookieMutation(req: AuthRequest): boolean {
   if (req.authSource !== 'cookie') return true;
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return true;
   const customHeader = req.headers['x-requested-with'];
-  if (customHeader === 'SmartVerify') return true;
+  if (customHeader === 'SmartVarfy' || customHeader === 'SmartVerify') return true;
   const origin = req.headers.origin;
   const host = (req.headers['x-forwarded-host'] || req.headers.host || '').toString().split(',')[0].trim();
   if (origin && host) {

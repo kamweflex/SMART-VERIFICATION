@@ -87,7 +87,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ receipt, onClose }) 
   const [previewPdfBytes, setPreviewPdfBytes] = useState<Uint8Array | null>(null);
   const [previewSource, setPreviewSource] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
-  const [previewFilename, setPreviewFilename] = useState<string>(`SmartVerify-${receipt.reference}-slip.pdf`);
+  const [previewFilename, setPreviewFilename] = useState<string>(`SmartVarfy-${receipt.reference}-slip.pdf`);
 
   const canDownloadSlip = receipt.status === 'succeeded' && !receipt.slipExpired;
   const isLive = receipt.environment !== 'mock';
@@ -100,7 +100,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ receipt, onClose }) 
 
     try {
       const headers = new Headers();
-      headers.set('X-Requested-With', 'SmartVerify');
+      headers.set('X-Requested-With', 'SmartVarfy');
       const token = getAuthToken();
       if (token) headers.set('Authorization', `Bearer ${token}`);
 
@@ -224,7 +224,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ receipt, onClose }) 
     try {
       const result = await downloadAuthenticatedFile(
         `/api/customer/verifications/${encodeURIComponent(receipt.reference)}/slip?format=receipt`,
-        `SmartVerify-${receipt.reference}-receipt.pdf`,
+        `SmartVarfy-${receipt.reference}-receipt.pdf`,
       );
       setDownloadMsg({
         kind: 'success',

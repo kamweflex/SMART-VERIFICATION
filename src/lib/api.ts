@@ -1,9 +1,22 @@
+import { beginButtonActivity, showToast } from './buttonActivity.ts';
+
 // Session Bearer token lives strictly in JS memory (never in localStorage/sessionStorage).
 // Reload persistence is handled via partitioned HttpOnly cookie sent by the server.
 let memoryToken: string | null = null;
 
 export function setAuthToken(token: string | null) {
   memoryToken = token;
+}
+
+// Optional build-time API origin for split hosting (e.g. Cloudflare Pages at smartvarfy.com.ng
+// talking to https://api.smartvarfy.com.ng). Empty string preserves same-origin requests.
+const API_BASE_URL = String(import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
+
+function resolveApiUrl(path: string): string {
+  if (/^https?:\/\//i.test(path)) return path;
+  if (!API_BASE_URL) return path;
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return `${API_BASE_URL}${normalizedPath}`;
 }
 
 export function getAuthToken(): string | null {
@@ -25,7 +38,7 @@ export async function apiRequest<T = unknown>(
   options: RequestInit = {},
 ): Promise<T> {
   const headers = new Headers(options.headers);
-  headers.set('X-Requested-With', 'SmartVerify');
+  headers.set('X-Requested-With', 'SmartVarfy');
   if (memoryToken) {
     headers.set('Authorization', `Bearer ${memoryToken}`);
   }
@@ -33,24 +46,39 @@ export async function apiRequest<T = unknown>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(path, {
-    ...options,
-    headers,
-    credentials: 'include',
+  const method = (options.method || 'GET').toUpperCase();
+  const isMutation = method !== 'GET' && method !== 'HEAD';
+  const isLogout = path.includes('/auth/logout');
+  const finishActivity = beginButtonActivity({
+    isMutation,
+    fallbackSuccessText: isMutation && !isLogout ? 'Action completed successfully.' : undefined,
   });
 
-  const contentType = res.headers.get('content-type') || '';
-  const data = contentType.includes('application/json') ? await res.json() : {};
+  try {
+    const res = await fetch(resolveApiUrl(path), {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
 
-  if (!res.ok) {
-    throw new ApiError(
-      (data as { error?: string }).error || `Request failed (${res.status})`,
-      res.status,
-      data as Record<string, unknown>,
-    );
+    const contentType = res.headers.get('content-type') || '';
+    const data = contentType.includes('application/json') ? await res.json() : {};
+
+    if (!res.ok) {
+      finishActivity(false);
+      throw new ApiError(
+        (data as { error?: string }).error || `Request failed (${res.status})`,
+        res.status,
+        data as Record<string, unknown>,
+      );
+    }
+
+    finishActivity(true);
+    return data as T;
+  } catch (err) {
+    finishActivity(false);
+    throw err;
   }
-
-  return data as T;
 }
 
 export async function downloadAuthenticatedFile(
@@ -58,45 +86,54 @@ export async function downloadAuthenticatedFile(
   fallbackFilename: string,
 ): Promise<{ ok: boolean; filename: string; source?: string }> {
   const headers = new Headers();
-  headers.set('X-Requested-With', 'SmartVerify');
+  headers.set('X-Requested-With', 'SmartVarfy');
   if (memoryToken) {
     headers.set('Authorization', `Bearer ${memoryToken}`);
   }
 
-  const res = await fetch(path, {
-    method: 'GET',
-    headers,
-    credentials: 'include',
-  });
+  const finishActivity = beginButtonActivity({ isMutation: false });
 
-  if (!res.ok) {
-    let errorMsg = `Download failed (${res.status})`;
-    const ct = res.headers.get('content-type') || '';
-    if (ct.includes('application/json')) {
-      const json = (await res.json().catch(() => ({}))) as { error?: string };
-      if (json.error) errorMsg = json.error;
+  try {
+    const res = await fetch(resolveApiUrl(path), {
+      method: 'GET',
+      headers,
+      credentials: 'include',
+    });
+
+    if (!res.ok) {
+      let errorMsg = `Download failed (${res.status})`;
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const json = (await res.json().catch(() => ({}))) as { error?: string };
+        if (json.error) errorMsg = json.error;
+      }
+      throw new ApiError(errorMsg, res.status);
     }
-    throw new ApiError(errorMsg, res.status);
+
+    const disposition = res.headers.get('content-disposition') || '';
+    const filenameMatch = disposition.match(/filename="?([^";\n]+)"?/i);
+    const filename = filenameMatch?.[1]?.trim() || fallbackFilename;
+    const source = res.headers.get('x-slip-source') || undefined;
+
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    // Delay revoke slightly so mobile WebViews/Safari finish reading the blob
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+
+    finishActivity(true);
+    showToast({ kind: 'success', text: `Downloaded ${filename}.` });
+    return { ok: true, filename, source };
+  } catch (err) {
+    finishActivity(false);
+    throw err;
   }
-
-  const disposition = res.headers.get('content-disposition') || '';
-  const filenameMatch = disposition.match(/filename="?([^";\n]+)"?/i);
-  const filename = filenameMatch?.[1]?.trim() || fallbackFilename;
-  const source = res.headers.get('x-slip-source') || undefined;
-
-  const blob = await res.blob();
-  const blobUrl = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = blobUrl;
-  link.download = filename;
-  link.rel = 'noopener';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  // Delay revoke slightly so mobile WebViews/Safari finish reading the blob
-  setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
-
-  return { ok: true, filename, source };
 }
 
 export function formatNaira(kobo: number): string {

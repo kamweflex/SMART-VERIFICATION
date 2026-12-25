@@ -271,7 +271,7 @@ export async function callMegadata4u(
       data: null,
       timedOut,
       networkError: true,
-      error: timedOut ? 'SmartVerify VTU request timed out.' : 'Unable to reach SmartVerify VTU service right now.',
+      error: timedOut ? 'Virtual Purchases request timed out.' : 'Unable to reach Virtual Purchases service right now.',
     };
   } finally {
     clearTimeout(timeout);
@@ -378,7 +378,7 @@ export async function fetchMegadata4uCatalog(forceRefresh = false): Promise<{
   ]);
 
   if (!userRes.ok && !netRes.ok) {
-    return { ok: false, error: userRes.error || netRes.error || 'Unable to fetch live SmartVerify VTU catalogue.' };
+    return { ok: false, error: userRes.error || netRes.error || 'Unable to fetch live Virtual Purchases catalogue.' };
   }
 
   if (userRes.ok && userRes.data) {
@@ -435,11 +435,42 @@ export function clearMegadata4uUserCache() {
   userCache = null;
 }
 
+const PROVIDER_BALANCE_REGEX =
+  /insufficient|low\s*(wallet|balance|fund)|balance\s*(is\s*)?(too\s*)?low|fund\s*your|deposit|credit\s*your|not\s*enough\s*(balance|fund|money|credit)/i;
+const PROVIDER_INTERNAL_REGEX =
+  /megadata|hubbu|vtugate|api\s*key|token|unauthorized|forbidden|bad\s*gateway|http\s*[45]\d\d|endpoint|server\s*error|secret|balance|wallet|fund|deposit/i;
+
+export function isProviderBalanceMessage(raw: string | undefined | null): boolean {
+  if (!raw) return false;
+  return PROVIDER_BALANCE_REGEX.test(raw);
+}
+
+export function sanitizeCustomerProviderMessage(
+  raw: string | undefined | null,
+  state: 'succeeded' | 'pending' | 'failed',
+): string {
+  if (state === 'succeeded') {
+    if (!raw || PROVIDER_INTERNAL_REGEX.test(raw)) {
+      return 'Order completed successfully.';
+    }
+    return raw;
+  }
+  if (state === 'pending') {
+    return 'Your order is being processed. Please check back in a few minutes.';
+  }
+  if (!raw || PROVIDER_BALANCE_REGEX.test(raw) || PROVIDER_INTERNAL_REGEX.test(raw)) {
+    return 'Service is temporarily busy. Please try again in a few minutes.';
+  }
+  return raw;
+}
+
 export type PurchaseOutcome = {
   state: 'succeeded' | 'pending' | 'failed';
   providerReference: string | null;
   providerStatus: string;
   message: string;
+  customerMessage: string;
+  isProviderBalanceIssue: boolean;
   token?: string | null;
   pins?: string | null;
   httpStatus: number;
@@ -462,6 +493,8 @@ export async function submitMegadata4uPurchase(
       providerReference: null,
       providerStatus: result.timedOut ? 'timeout' : 'network_ambiguous',
       message: result.error || 'Provider response delayed. Order is marked pending for safe reconciliation.',
+      customerMessage: 'Your order is being processed. Please check back in a few minutes.',
+      isProviderBalanceIssue: false,
       httpStatus: result.status,
     };
   }
@@ -489,25 +522,40 @@ export async function submitMegadata4uPurchase(
         ? data['pin'].trim()
         : null;
 
+  const balanceIssue =
+    result.status === 402 ||
+    isProviderBalanceMessage(apiMessage) ||
+    isProviderBalanceMessage(result.error);
+
   if (!result.ok) {
     // Definitive 4xx rejections did not fulfill the order; 5xx could be ambiguous.
     const definitiveFailure = result.status >= 400 && result.status < 500;
+    const state = definitiveFailure ? 'failed' : 'pending';
+    const internalMessage =
+      apiMessage ||
+      result.error ||
+      (definitiveFailure ? 'Provider rejected the request.' : 'Order status is awaiting confirmation.');
     return {
-      state: definitiveFailure ? 'failed' : 'pending',
+      state,
       providerReference,
       providerStatus: rawStatus || `http_${result.status}`,
-      message: apiMessage || result.error || (definitiveFailure ? 'Provider rejected the request.' : 'Order status is awaiting confirmation.'),
+      message: internalMessage,
+      customerMessage: sanitizeCustomerProviderMessage(internalMessage, state),
+      isProviderBalanceIssue: balanceIssue,
       httpStatus: result.status,
     };
   }
 
   if (rawStatus === 'successful' || rawStatus === 'success' || rawStatus === 'completed') {
     clearMegadata4uUserCache();
+    const internalMessage = apiMessage || 'Order fulfilled successfully.';
     return {
       state: 'succeeded',
       providerReference,
       providerStatus: rawStatus,
-      message: apiMessage || 'Order fulfilled successfully.',
+      message: internalMessage,
+      customerMessage: sanitizeCustomerProviderMessage(internalMessage, 'succeeded'),
+      isProviderBalanceIssue: false,
       token,
       pins,
       httpStatus: result.status,
@@ -515,20 +563,26 @@ export async function submitMegadata4uPurchase(
   }
 
   if (rawStatus === 'failed' || rawStatus === 'error' || rawStatus === 'reversed') {
+    const internalMessage = apiMessage || 'Provider reported that the order failed.';
     return {
       state: 'failed',
       providerReference,
       providerStatus: rawStatus,
-      message: apiMessage || 'Provider reported that the order failed.',
+      message: internalMessage,
+      customerMessage: sanitizeCustomerProviderMessage(internalMessage, 'failed'),
+      isProviderBalanceIssue: balanceIssue,
       httpStatus: result.status,
     };
   }
 
+  const internalMessage = apiMessage || 'Order submitted and currently processing.';
   return {
     state: 'pending',
     providerReference,
     providerStatus: rawStatus || 'processing',
-    message: apiMessage || 'Order submitted and currently processing with SmartVerify VTU.',
+    message: internalMessage,
+    customerMessage: sanitizeCustomerProviderMessage(internalMessage, 'pending'),
+    isProviderBalanceIssue: balanceIssue,
     token,
     pins,
     httpStatus: result.status,

@@ -14,16 +14,11 @@ import {
   Eye,
   EyeOff,
   FileBadge2,
-  FileCheck2,
   FileText,
   History,
   IdCard,
   Smartphone,
-  Tv,
-  Zap,
-  GraduationCap,
   MessageSquare,
-  Globe,
   Gift,
   Package,
   KeyRound,
@@ -37,7 +32,6 @@ import {
   SearchCheck,
   ShieldCheck,
   User,
-  UserCheck,
   Wallet,
   X,
 } from 'lucide-react';
@@ -45,6 +39,7 @@ import { BrandMark } from '../components/BrandMark.tsx';
 import { ConsentNoticeModal } from '../components/ConsentNoticeModal.tsx';
 import { DeveloperApiPanel } from '../components/DeveloperApiPanel.tsx';
 import { CustomerVtuPanel } from '../components/CustomerVtuPanel.tsx';
+import { NotificationBellMenu, isAllowedBellNotification } from '../components/NotificationBellMenu.tsx';
 import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
 import { ReceiptModal } from '../components/ReceiptModal.tsx';
 import { StatusText } from '../components/StatusText.tsx';
@@ -55,6 +50,7 @@ import {
   formatNaira,
   generateIdempotencyKey,
 } from '../lib/api.ts';
+import { showToast } from '../lib/buttonActivity.ts';
 import type {
   NotificationItem,
   PaymentTransactionItem,
@@ -135,14 +131,34 @@ const VALIDATION_TYPES = [
 
 type SlipPreviewKind = 'regular' | 'standard' | 'premium' | 'vnin' | 'bvn-standard' | 'bvn-premium';
 
+const NIN_SLIP_IMAGES: Partial<Record<SlipPreviewKind, { src: string; alt: string }>> = {
+  regular: { src: '/assets/slips/regular.png', alt: 'Regular Slip preview' },
+  standard: { src: '/assets/slips/standard.png', alt: 'Standard Slip preview' },
+  premium: { src: '/assets/slips/premium.png', alt: 'Premium Slip preview' },
+  vnin: { src: '/assets/slips/vnin.png', alt: 'VNIN Slip preview' },
+};
+
 const SlipPreview: React.FC<{ kind: SlipPreviewKind }> = ({ kind }) => {
-  const isPremium = kind === 'premium' || kind === 'bvn-premium';
-  const isVnin = kind === 'vnin';
-  const isStandard = kind === 'standard' || kind === 'bvn-standard';
-  const title = kind === 'vnin' ? 'VIRTUAL NIN' : kind.startsWith('bvn') ? 'BANK VERIFICATION' : 'NATIONAL IDENTITY';
+  const slipImage = NIN_SLIP_IMAGES[kind];
+  if (slipImage) {
+    return (
+      <div className="mx-auto flex aspect-[18/11] w-full max-w-[230px] items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white p-1.5 shadow-sm">
+        <img
+          src={slipImage.src}
+          alt={slipImage.alt}
+          className="h-full w-full object-contain"
+          loading="lazy"
+        />
+      </div>
+    );
+  }
+  const isPremium = kind === 'bvn-premium';
+  const isVnin = false;
+  const isStandard = kind === 'bvn-standard';
+  const title = 'BANK VERIFICATION';
   return (
     <div
-      aria-label={`Illustrative ${kind.replace('-', ' ')} slip preview`}
+      aria-label={`${kind.replace('-', ' ')} slip preview`}
       className={`relative mx-auto w-full max-w-[230px] overflow-hidden rounded-lg border border-slate-200 bg-white p-2.5 text-left shadow-sm ${isStandard ? 'min-h-[112px]' : 'min-h-[112px]'}`}
     >
       <div className={`-mx-2.5 -mt-2.5 mb-2 flex items-center justify-between px-2.5 py-2 ${isVnin ? 'bg-slate-800' : isPremium ? 'bg-[#0D5C2F]' : 'bg-[#174B36]'}`}>
@@ -225,7 +241,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [recentVerifications, setRecentVerifications] = useState<VerificationHistoryItem[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [history, setHistory] = useState<VerificationHistoryItem[]>([]);
-  const [historyFilter, setHistoryFilter] = useState<'ALL' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
+  const [historyFilter, setHistoryFilter] = useState<'ALL' | 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
   const [walletTx, setWalletTx] = useState<WalletTransactionItem[]>([]);
   const [payments, setPayments] = useState<PaymentTransactionItem[]>([]);
   const [gatewayMode, setGatewayMode] = useState<'sandbox_test' | 'live_configured'>('sandbox_test');
@@ -245,7 +261,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [loadingData, setLoadingData] = useState(false);
   const [activeReceipt, setActiveReceipt] = useState<ReceiptData | null>(null);
   const [lastCompletedRef, setLastCompletedRef] = useState<{ reference: string; label: string; isMock?: boolean } | null>(null);
-  const [feedback, setFeedback] = useState<{ kind: 'success' | 'error' | 'warning'; text: string } | null>(null);
+  const [feedback, setFeedbackState] = useState<{ kind: 'success' | 'error' | 'warning'; text: string } | null>(null);
+  const setFeedback = useCallback((next: { kind: 'success' | 'error' | 'warning'; text: string } | null) => {
+    setFeedbackState(next);
+    if (next) {
+      showToast({ kind: next.kind, text: next.text });
+    }
+  }, []);
 
   const handleBack = useCallback((): boolean => {
     if (activeReceipt) {
@@ -419,7 +441,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       const qs = format === 'receipt' ? '?format=receipt' : '';
       const res = await downloadAuthenticatedFile(
         `/api/customer/verifications/${encodeURIComponent(reference)}/slip${qs}`,
-        `SmartVerify-${reference}-${format}.pdf`,
+        `SmartVarfy-${reference}-${format}.pdf`,
       );
       setFeedback({
         kind: 'success',
@@ -453,7 +475,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     if (!isMockMode && svc.isProviderReady === false) {
       setFeedback({
         kind: 'warning',
-        text: `${svc.name} does not have a live Hubbu endpoint path mapped yet. Add it in Admin Console → API Management → Hubbu Service Routing Paths before submitting.`,
+        text: 'This service is temporarily unavailable right now. Please try again shortly.',
       });
     } else {
       setFeedback(null);
@@ -678,7 +700,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       });
       setPendingPaymentRef(res.payment.reference);
       try {
-        sessionStorage.setItem('smartverify_pending_paystack_ref', res.payment.reference);
+        sessionStorage.setItem('smartvarfy_pending_paystack_ref', res.payment.reference);
       } catch {
         // Ignore storage errors
       }
@@ -707,7 +729,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         setPendingPaymentRef(null);
         setPaystackCheckoutUrl(null);
         try {
-          sessionStorage.removeItem('smartverify_pending_paystack_ref');
+          sessionStorage.removeItem('smartvarfy_pending_paystack_ref');
         } catch {
           // Ignore storage errors
         }
@@ -737,7 +759,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
           setPendingPaymentRef(null);
           setPaystackCheckoutUrl(null);
           try {
-            sessionStorage.removeItem('smartverify_pending_paystack_ref');
+            sessionStorage.removeItem('smartvarfy_pending_paystack_ref');
           } catch {
             // Ignore storage errors
           }
@@ -779,7 +801,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     }
 
     try {
-      const savedRef = sessionStorage.getItem('smartverify_pending_paystack_ref');
+      const savedRef = sessionStorage.getItem('smartvarfy_pending_paystack_ref');
       if (savedRef && /^[A-Za-z0-9_-]{5,80}$/.test(savedRef)) {
         setPendingPaymentRef((prev) => prev || savedRef);
       }
@@ -869,7 +891,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       setPendingPaymentRef(null);
       setPaystackCheckoutUrl(null);
       try {
-        sessionStorage.removeItem('smartverify_pending_paystack_ref');
+        sessionStorage.removeItem('smartvarfy_pending_paystack_ref');
       } catch {
         // Ignore storage errors
       }
@@ -978,13 +1000,18 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     await loadDashboard();
   };
 
-  const unreadCount = notifications.filter((n) => !n.isRead).length;
+  const bellNotifications = notifications.filter((n) => isAllowedBellNotification(n.title, n.message));
+  const unreadCount = bellNotifications.filter((n) => !n.isRead).length;
   const ninRecent = history.filter((h) => h.serviceCode === 'nin_verify' || h.serviceCategory === 'NIN').slice(0, 15);
   const ipeRecent = history.filter((h) => h.serviceCode === 'ipe_clearance').slice(0, 15);
   const persRecent = history.filter((h) => h.serviceCode === 'nin_personalisation').slice(0, 15);
 
   const filteredHistory = history.filter((h) => {
-    if (historyFilter === 'SLIPS') return h.status === 'succeeded';
+    if (historyFilter === 'PENDING') {
+      return h.status === 'pending' || h.status === 'processing' || h.status === 'needs_reconciliation';
+    }
+    if (historyFilter === 'SUCCEEDED' || historyFilter === 'SLIPS') return h.status === 'succeeded';
+    if (historyFilter === 'FAILED') return h.status === 'failed';
     if (historyFilter === 'PERSONALISATION') return h.serviceCode === 'nin_personalisation';
     if (historyFilter === 'IPE') return h.serviceCode === 'ipe_clearance';
     if (historyFilter === 'NIN') return h.serviceCategory === 'NIN';
@@ -1000,7 +1027,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
   const navItems: Array<{ id: CustomerTab; label: string; icon: React.ReactNode }> = [
     { id: 'overview', label: 'Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: 'megadata4u', label: 'SmartVerify VTU', icon: <Smartphone className="w-4 h-4" /> },
+    { id: 'megadata4u', label: 'Virtual Purchases', icon: <Smartphone className="w-4 h-4" /> },
     { id: 'nin-verify', label: 'NIN Verification', icon: <IdCard className="w-4 h-4" /> },
     { id: 'nin-validation', label: 'NIN Validation', icon: <SearchCheck className="w-4 h-4" /> },
     { id: 'nin-personalisation', label: 'Personalization', icon: <FileBadge2 className="w-4 h-4" /> },
@@ -1030,18 +1057,32 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         </button>
       </div>
 
-      <div className="px-4 py-5 border-b border-white/10">
-        <p className="text-xs text-emerald-200/80">Wallet Balance</p>
-        <p className="mt-1 font-mono text-2xl font-bold text-white tabular-nums">
+      <div className="px-4 py-4 border-b border-white/10">
+        <p className="text-[11px] text-emerald-200/80">Wallet Balance</p>
+        <p className="mt-0.5 font-mono text-xl font-bold text-white tabular-nums">
           {hideBalance ? '••••••' : formatNaira(wallet.balanceKobo)}
         </p>
+        <div className="mt-2.5 grid grid-cols-2 gap-2 rounded-lg bg-white/10 px-2.5 py-2 text-[10px] text-emerald-100">
+          <div className="min-w-0">
+            <span className="block text-emerald-200/75">Total Funded</span>
+            <strong className="font-mono text-[11px] font-semibold text-white tabular-nums truncate block">
+              {hideBalance ? '••••' : formatNaira(wallet.totalFundedKobo)}
+            </strong>
+          </div>
+          <div className="min-w-0 border-l border-white/15 pl-2">
+            <span className="block text-emerald-200/75">Total Spent</span>
+            <strong className="font-mono text-[11px] font-semibold text-white tabular-nums truncate block">
+              {hideBalance ? '••••' : formatNaira(wallet.totalSpentKobo)}
+            </strong>
+          </div>
+        </div>
         <button
           type="button"
           onClick={() => {
             setTab('wallet');
             setMobileNavOpen(false);
           }}
-          className="mt-3 w-full py-2.5 rounded-lg bg-white text-[#0D5C2F] hover:bg-emerald-50 text-xs font-semibold transition-colors"
+          className="mt-2.5 w-full py-2 rounded-lg bg-white text-[#0D5C2F] hover:bg-emerald-50 text-xs font-semibold transition-colors"
         >
           Fund Wallet
         </button>
@@ -1078,6 +1119,31 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
           </button>
         )}
       </nav>
+
+      {/* Need Help section moved into hamburger menu */}
+      <div className="mx-3 mb-3 rounded-xl bg-white/10 p-3 text-[11px] text-emerald-50 space-y-1.5">
+        <div className="flex items-center gap-2 font-semibold text-white">
+          <MessageCircle className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
+          <span>Need help?</span>
+        </div>
+        <p className="text-emerald-100/85 leading-snug">
+          Questions on verifications or wallet funding? Reach our support desk.
+        </p>
+        <p className="truncate">
+          Email: <span className="font-semibold text-white">support@smartvarfy.com.ng</span>
+        </p>
+        <p>
+          WhatsApp:{' '}
+          <a
+            href="https://wa.me/2348137663316"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-white underline hover:text-emerald-100"
+          >
+            +234 813 766 3316
+          </a>
+        </p>
+      </div>
 
       <div className="p-4 border-t border-white/10 space-y-3">
         <PWAInstallButton variant="sidebar" />
@@ -1145,14 +1211,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => setTab('account')}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 hover:text-[#083D1F] px-2.5 py-2 rounded-lg hover:bg-slate-100 whitespace-nowrap min-h-[40px]"
-            >
-              <Bell className="w-4 h-4" />
-              <span className="tabular-nums">{unreadCount}</span>
-            </button>
+            <NotificationBellMenu
+              serverNotifications={notifications}
+              onMarkServerRead={handleMarkNotificationsRead}
+              onRefreshServer={loadDashboard}
+              footerLabel="Open Account & All Notifications"
+              onFooterClick={() => setTab('account')}
+            />
             <div className="hidden sm:block text-right leading-tight">
               <p className="text-xs font-semibold text-[#083D1F] truncate max-w-[140px]">{user.fullName}</p>
               <p className="text-[11px] text-slate-500">Customer Account</p>
@@ -1185,23 +1250,6 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
               <span>
                 <span className="font-semibold">Test Mode Active:</span> Connect live Hubbu endpoint paths in Admin Console → API Management. Numbers ending in <span className="font-mono font-semibold">9999</span> simulate a failure; <span className="font-mono font-semibold">8888</span> simulate timeout reconciliation.
               </span>
-            </div>
-          )}
-
-          {feedback && (
-            <div
-              className={`rounded-xl px-4 py-3 text-sm flex items-start justify-between gap-4 border ${
-                feedback.kind === 'success'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
-                  : feedback.kind === 'warning'
-                    ? 'bg-amber-50 border-amber-200 text-amber-950'
-                    : 'bg-red-50 border-red-200 text-red-900'
-              }`}
-            >
-              <span>{feedback.text}</span>
-              <button type="button" onClick={() => setFeedback(null)} className="text-current opacity-60 hover:opacity-100">
-                <X className="w-4 h-4" />
-              </button>
             </div>
           )}
 
@@ -1262,98 +1310,51 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       : `Signed in as ${user.email}`}
                   </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={loadDashboard}
+                  disabled={loadingData}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#083D1F] self-start min-h-[36px]"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
+                  Refresh Balance
+                </button>
               </div>
 
-              {/* Hero Wallet Balance Card + Paystack Funding Actions */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-                <div className="lg:col-span-8 rounded-2xl bg-[#0D5C2F] text-white p-6 sm:p-7 flex flex-col justify-between gap-6">
-                  <div>
-                    <div className="flex items-center justify-between gap-4">
-                      <div>
-                        <p className="text-sm font-medium text-emerald-100">Wallet Balance</p>
-                        <p className="mt-2 font-mono text-3xl sm:text-4xl font-bold tracking-tight tabular-nums">
-                          {hideBalance ? '₦ ••••••' : formatNaira(wallet.balanceKobo)}
-                        </p>
-                        <p className="mt-1 text-xs text-emerald-200/90">User Wallet · Instant Paystack Funding</p>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <button
-                          type="button"
-                          onClick={loadDashboard}
-                          disabled={loadingData}
-                          aria-label="Refresh wallet balance"
-                          title="Refresh wallet balance"
-                          className="p-3 rounded-xl bg-white/10 hover:bg-white/20 text-white disabled:opacity-60 min-h-[44px] min-w-[44px] flex items-center justify-center"
-                        >
-                          <RefreshCw className={`w-5 h-5 ${loadingData ? 'animate-spin' : ''}`} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setHideBalance((v) => !v)}
-                          aria-label={hideBalance ? 'Show wallet balance' : 'Hide wallet balance'}
-                          className="p-3 rounded-xl bg-white/10 hover:bg-white/20 text-white min-h-[44px] min-w-[44px] flex items-center justify-center"
-                        >
-                          {hideBalance ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="mt-5 pt-4 border-t border-white/15 flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-emerald-100">
-                      <span>Total Funded: <strong className="font-mono text-white tabular-nums">{hideBalance ? '••••' : formatNaira(wallet.totalFundedKobo)}</strong></span>
-                      <span>Total Spent: <strong className="font-mono text-white tabular-nums">{hideBalance ? '••••' : formatNaira(wallet.totalSpentKobo)}</strong></span>
-                    </div>
+              {/* Compact Wallet Balance & Funding Strip */}
+              <div className="rounded-2xl bg-[#0D5C2F] text-white px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+                <div className="flex items-center justify-between sm:justify-start gap-3 min-w-0">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-medium text-emerald-100/90">Wallet Balance</p>
+                    <p className="font-mono text-2xl sm:text-[1.7rem] font-bold tracking-tight tabular-nums leading-tight">
+                      {hideBalance ? '₦ ••••••' : formatNaira(wallet.balanceKobo)}
+                    </p>
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setTab('wallet')}
-                      className="w-full py-3 px-4 rounded-xl bg-white text-[#0D5C2F] hover:bg-emerald-50 text-sm font-semibold transition-colors min-h-[48px]"
-                    >
-                      Fund Wallet
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTab('wallet')}
-                      className="w-full py-3 px-4 rounded-xl bg-white/15 hover:bg-white/25 text-white text-sm font-semibold transition-colors min-h-[48px]"
-                    >
-                      Funding History
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHideBalance((v) => !v)}
+                    aria-label={hideBalance ? 'Show wallet balance' : 'Hide wallet balance'}
+                    className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white shrink-0"
+                  >
+                    {hideBalance ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                  </button>
                 </div>
 
-                {/* Support Card */}
-                <div className="lg:col-span-4 rounded-2xl bg-[#13733B] text-white p-6 flex flex-col justify-between gap-5">
-                  <div className="space-y-2">
-                    <div className="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center">
-                      <MessageCircle className="w-5 h-5 text-emerald-100" />
-                    </div>
-                    <h3 className="font-display text-lg font-bold">Need help?</h3>
-                    <p className="text-sm text-emerald-50/90 leading-relaxed">
-                      Have a question about NIN slips, IPE clearance, or Paystack wallet funding? Reach out to our support desk.
-                    </p>
-                  </div>
-                  <div className="space-y-2 text-xs text-emerald-100">
-                    <p>Email: <span className="font-semibold text-white">support@smartverify.ng</span></p>
-                    <p>
-                      WhatsApp:{' '}
-                      <a
-                        href="https://wa.me/2348137663316"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-semibold text-white underline hover:text-emerald-100"
-                      >
-                        +234 813 766 3316
-                      </a>
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setTab('account')}
-                      className="mt-1 inline-flex items-center gap-1.5 text-sm font-semibold text-white hover:underline"
-                    >
-                      View Account &amp; Notifications <ArrowRight className="w-4 h-4" />
-                    </button>
-                  </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setTab('wallet')}
+                    className="flex-1 sm:flex-initial py-2 px-4 rounded-lg bg-white text-[#0D5C2F] hover:bg-emerald-50 text-xs font-bold transition-colors whitespace-nowrap"
+                  >
+                    Fund Wallet
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('wallet')}
+                    className="flex-1 sm:flex-initial py-2 px-3.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                  >
+                    Funding History
+                  </button>
                 </div>
               </div>
 
@@ -1369,39 +1370,46 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 {/* 1. NIMC / NIN Services */}
                 <div className="space-y-3">
                   <h4 className="font-display text-sm font-semibold text-[#083D1F]">NIMC / NIN Services</h4>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
                     <ServiceTile
-                      icon={<IdCard className="w-5 h-5" />}
+                      imageSrc="/assets/services/nin-card.png"
+                      imageAlt="NIN Verification card"
+                      imageVariant="card"
                       label="NIN Verification"
                       sub="From ₦150"
                       onClick={() => setTab('nin-verify')}
                     />
                     <ServiceTile
-                      icon={<SearchCheck className="w-5 h-5" />}
+                      imageSrc="/assets/services/nin-validation.png"
+                      imageAlt="NIN Validation"
                       label="NIN Validation"
                       sub={validationService ? formatNaira(validationService.priceKobo) : '₦999'}
                       onClick={() => setTab('nin-validation')}
                     />
                     <ServiceTile
-                      icon={<FileCheck2 className="w-5 h-5" />}
+                      imageSrc="/assets/services/nin-modification.png"
+                      imageAlt="NIN Modification"
                       label="NIN Modification"
                       sub="Data update"
                       onClick={() => openGenericService('nin_modification')}
                     />
                     <ServiceTile
-                      icon={<FileBadge2 className="w-5 h-5" />}
+                      imageSrc="/assets/services/personalization.png"
+                      imageAlt="NIN Personalization"
                       label="Personalization"
                       sub={personalisationService ? formatNaira(personalisationService.priceKobo) : '₦230'}
                       onClick={() => setTab('nin-personalisation')}
                     />
                     <ServiceTile
-                      icon={<ShieldCheck className="w-5 h-5" />}
+                      imageSrc="/assets/services/ipe-clearance.png"
+                      imageAlt="IPE Clearance"
                       label="IPE Clearance"
                       sub={ipeService ? formatNaira(ipeService.priceKobo) : '₦499'}
                       onClick={() => setTab('ipe-clearance')}
                     />
                     <ServiceTile
-                      icon={<ClipboardList className="w-5 h-5" />}
+                      imageSrc="/assets/services/slip-history.png"
+                      imageAlt="Slip History"
                       label="Slip History"
                       sub="Download PDF"
                       onClick={() => {
@@ -1412,51 +1420,57 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   </div>
                 </div>
 
-                {/* 2. SmartVerify VTU & Bills */}
+                {/* 2. Virtual Purchases */}
                 <div className="space-y-3 pt-4 border-t border-slate-100">
                   <div className="flex items-center justify-between gap-3">
-                    <h4 className="font-display text-sm font-semibold text-[#083D1F]">SmartVerify VTU &amp; Bills</h4>
+                    <h4 className="font-display text-sm font-semibold text-[#083D1F]">Virtual Purchases</h4>
                     <button
                       type="button"
                       onClick={() => { setVtuSubTab('data'); setTab('megadata4u'); }}
                       className="text-xs font-semibold text-[#0D5C2F] hover:underline"
                     >
-                      Open all VTU
+                      Open all
                     </button>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
                     <ServiceTile
-                      icon={<Globe className="w-5 h-5" />}
+                      imageSrc="/assets/services/data.png"
+                      imageAlt="Buy Data"
                       label="Data Bundles"
                       sub="MTN · Airtel · Glo"
                       onClick={() => { setVtuSubTab('data'); setTab('megadata4u'); }}
                     />
                     <ServiceTile
-                      icon={<Smartphone className="w-5 h-5" />}
+                      imageSrc="/assets/services/airtime.png"
+                      imageAlt="Airtime TopUp"
                       label="Airtime"
                       sub="From ₦50"
                       onClick={() => { setVtuSubTab('airtime'); setTab('megadata4u'); }}
                     />
                     <ServiceTile
-                      icon={<Tv className="w-5 h-5" />}
+                      imageSrc="/assets/services/cable.png"
+                      imageAlt="Cable TV Subscription"
                       label="Cable TV"
                       sub="GOtv · DStv"
                       onClick={() => { setVtuSubTab('cable'); setTab('megadata4u'); }}
                     />
                     <ServiceTile
-                      icon={<Zap className="w-5 h-5" />}
+                      imageSrc="/assets/services/electricity.png"
+                      imageAlt="Electricity Bills"
                       label="Electricity"
                       sub="Prepaid/Postpaid"
                       onClick={() => { setVtuSubTab('electricity'); setTab('megadata4u'); }}
                     />
                     <ServiceTile
-                      icon={<GraduationCap className="w-5 h-5" />}
+                      imageSrc="/assets/services/exam.png"
+                      imageAlt="Exam Result Checker"
                       label="Exam PINs"
                       sub="WAEC · NECO"
                       onClick={() => { setVtuSubTab('exam'); setTab('megadata4u'); }}
                     />
                     <ServiceTile
-                      icon={<History className="w-5 h-5" />}
+                      imageSrc="/assets/services/vtu-orders.png"
+                      imageAlt="VTU Orders"
                       label="VTU Orders"
                       sub="Tokens & history"
                       onClick={() => { setVtuSubTab('history'); setTab('megadata4u'); }}
@@ -1467,27 +1481,32 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 {/* 3. BVN Services */}
                 <div className="space-y-3 pt-4 border-t border-slate-100">
                   <h4 className="font-display text-sm font-semibold text-[#083D1F]">BVN Services</h4>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
                     <ServiceTile
-                      icon={<UserCheck className="w-5 h-5" />}
+                      imageSrc="/assets/services/bvn-card.png"
+                      imageAlt="BVN Verification card"
+                      imageVariant="card"
                       label="BVN Verification"
                       sub="Verify 11-digit BVN"
                       onClick={() => openGenericService('bvn_verify')}
                     />
                     <ServiceTile
-                      icon={<SearchCheck className="w-5 h-5" />}
+                      imageSrc="/assets/services/bvn-retrieve.png"
+                      imageAlt="BVN Retrieve"
                       label="BVN Retrieve"
                       sub="Lookup BVN"
                       onClick={() => openGenericService('bvn_retrieval')}
                     />
                     <ServiceTile
-                      icon={<FileText className="w-5 h-5" />}
+                      imageSrc="/assets/services/bvn-modification.png"
+                      imageAlt="BVN Modification"
                       label="BVN Modification"
                       sub="Record correction"
                       onClick={() => openGenericService('bvn_modification')}
                     />
                     <ServiceTile
-                      icon={<CreditCard className="w-5 h-5" />}
+                      imageSrc="/assets/services/bvn-match.png"
+                      imageAlt="BVN Info Match"
                       label="BVN Info Match"
                       sub="Name & DOB check"
                       onClick={() => openGenericService('bvn_info_match')}
@@ -1498,9 +1517,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 {/* 3. CAC Services */}
                 <div className="space-y-3 pt-4 border-t border-slate-100">
                   <h4 className="font-display text-sm font-semibold text-[#083D1F]">CAC Services</h4>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2.5">
                     <ServiceTile
-                      icon={<Building2 className="w-5 h-5" />}
+                      imageSrc="/assets/services/cac-verify.png"
+                      imageAlt="CAC Verification"
                       label="CAC Verification"
                       sub="RC / BN Lookup"
                       onClick={() => openGenericService('cac_verify')}
@@ -1511,12 +1531,28 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 {/* 4. Account & Profile */}
                 <div className="space-y-3 pt-4 border-t border-slate-100">
                   <h4 className="font-display text-sm font-semibold text-[#083D1F]">Account &amp; Profile</h4>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-                    <ServiceTile icon={<User className="w-5 h-5" />} label="My Profile" onClick={() => setTab('account')} />
-                    <ServiceTile icon={<Lock className="w-5 h-5" />} label="Change PIN" onClick={() => setTab('account')} />
-                    <ServiceTile icon={<Code2 className="w-5 h-5" />} label="Developer API" onClick={() => setTab('developer-api')} />
+                  <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-5 gap-2.5">
                     <ServiceTile
-                      icon={<History className="w-5 h-5" />}
+                      imageSrc="/assets/services/profile.png"
+                      imageAlt="My Profile"
+                      label="My Profile"
+                      onClick={() => setTab('account')}
+                    />
+                    <ServiceTile
+                      imageSrc="/assets/services/change-pin.png"
+                      imageAlt="Change PIN"
+                      label="Change PIN"
+                      onClick={() => setTab('account')}
+                    />
+                    <ServiceTile
+                      imageSrc="/assets/services/developer-api.png"
+                      imageAlt="Developer API"
+                      label="Developer API"
+                      onClick={() => setTab('developer-api')}
+                    />
+                    <ServiceTile
+                      imageSrc="/assets/services/history.png"
+                      imageAlt="History"
                       label="History"
                       onClick={() => {
                         setHistoryFilter('ALL');
@@ -1524,7 +1560,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       }}
                     />
                     <ServiceTile
-                      icon={<ClipboardList className="w-5 h-5" />}
+                      imageSrc="/assets/services/personalization-history.png"
+                      imageAlt="Personalization History"
                       label="Personalization History"
                       onClick={() => {
                         setHistoryFilter('PERSONALISATION');
@@ -1535,24 +1572,64 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 </div>
               </div>
 
-              {/* KPI Stats Strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="rounded-2xl bg-white border border-slate-200 p-5">
-                  <p className="text-xs font-medium text-slate-500">Total Verifications</p>
-                  <p className="mt-2 font-mono text-2xl font-bold text-[#083D1F] tabular-nums">{stats.total}</p>
-                </div>
-                <div className="rounded-2xl bg-white border border-slate-200 p-5">
-                  <p className="text-xs font-medium text-slate-500">Pending Requests</p>
-                  <p className="mt-2 font-mono text-2xl font-bold text-amber-700 tabular-nums">{stats.pending}</p>
-                </div>
-                <div className="rounded-2xl bg-white border border-slate-200 p-5">
-                  <p className="text-xs font-medium text-slate-500">Succeeded</p>
-                  <p className="mt-2 font-mono text-2xl font-bold text-[#0D5C2F] tabular-nums">{stats.succeeded}</p>
-                </div>
-                <div className="rounded-2xl bg-white border border-slate-200 p-5">
-                  <p className="text-xs font-medium text-slate-500">Failed</p>
-                  <p className="mt-2 font-mono text-2xl font-bold text-red-700 tabular-nums">{stats.failed}</p>
-                </div>
+              {/* Clickable Verification KPI Stats Strip */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistoryFilter('ALL');
+                    setTab('history');
+                  }}
+                  className="group rounded-2xl bg-white border border-slate-200 hover:border-[#0D5C2F] hover:shadow-sm p-4 text-left transition-all"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-slate-500">Total Verifications</p>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-[#0D5C2F] transition-colors" />
+                  </div>
+                  <p className="mt-1.5 font-mono text-2xl font-bold text-[#083D1F] tabular-nums">{stats.total}</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistoryFilter('PENDING');
+                    setTab('history');
+                  }}
+                  className="group rounded-2xl bg-white border border-slate-200 hover:border-amber-500 hover:shadow-sm p-4 text-left transition-all"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-slate-500">Pending Requests</p>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-amber-600 transition-colors" />
+                  </div>
+                  <p className="mt-1.5 font-mono text-2xl font-bold text-amber-700 tabular-nums">{stats.pending}</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistoryFilter('SUCCEEDED');
+                    setTab('history');
+                  }}
+                  className="group rounded-2xl bg-white border border-slate-200 hover:border-[#0D5C2F] hover:shadow-sm p-4 text-left transition-all"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-slate-500">Succeeded</p>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-[#0D5C2F] transition-colors" />
+                  </div>
+                  <p className="mt-1.5 font-mono text-2xl font-bold text-[#0D5C2F] tabular-nums">{stats.succeeded}</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistoryFilter('FAILED');
+                    setTab('history');
+                  }}
+                  className="group rounded-2xl bg-white border border-slate-200 hover:border-red-400 hover:shadow-sm p-4 text-left transition-all"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-slate-500">Failed</p>
+                    <ArrowRight className="w-3.5 h-3.5 text-slate-300 group-hover:text-red-600 transition-colors" />
+                  </div>
+                  <p className="mt-1.5 font-mono text-2xl font-bold text-red-700 tabular-nums">{stats.failed}</p>
+                </button>
               </div>
 
               {/* Recent Activity Snapshot */}
@@ -1630,7 +1707,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
             </div>
           )}
 
-          {/* ===================== TAB: SMARTVERIFY VTU SERVICES ===================== */}
+          {/* ===================== TAB: SMARTVARFY VTU SERVICES ===================== */}
           {tab === 'megadata4u' && (
             <CustomerVtuPanel
               walletBalanceKobo={wallet.balanceKobo}
@@ -1696,7 +1773,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 {/* Step 2: Slip Type Selector */}
                 <div className="space-y-2.5">
                   <p className="text-xs font-semibold text-slate-700">2. Select Slip Type</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
                     {NIN_SLIPS.filter((s) => ninMethod !== 'demographic' || s.id === 'premium').map((s) => {
                       const active = ninSlip === s.id;
                       return (
@@ -1718,7 +1795,6 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                           </div>
                           <p className="font-mono text-lg font-bold text-[#0D5C2F] tabular-nums">{formatNaira(s.priceKobo)}</p>
                           <p className="text-[11px] font-medium text-slate-600">{s.note}</p>
-                          <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Illustrative preview · Not an official document</p>
                         </button>
                       );
                     })}
@@ -1864,6 +1940,20 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                         ? 'Insufficient Balance — Fund Wallet'
                         : `Verify NIN (${formatNaira(activeSlipPrice)})`}
                   </button>
+                  {feedback && (
+                    <div
+                      role="status"
+                      className={`rounded-xl border px-4 py-3 text-xs font-medium leading-relaxed ${
+                        feedback.kind === 'success'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : feedback.kind === 'warning'
+                            ? 'bg-amber-50 border-amber-200 text-amber-950'
+                            : 'bg-red-50 border-red-200 text-red-900'
+                      }`}
+                    >
+                      {feedback.text}
+                    </div>
+                  )}
                 </form>
               </div>
 
@@ -2077,8 +2167,24 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   >
                     {submittingVerify
                       ? 'Submitting Validation…'
-                      : `Submit Validation (${formatNaira(validationService?.priceKobo || 99900)})`}
+                      : wallet.balanceKobo < (validationService?.priceKobo || 99900)
+                        ? 'Insufficient Balance — Fund Wallet'
+                        : `Submit Validation (${formatNaira(validationService?.priceKobo || 99900)})`}
                   </button>
+                  {feedback && (
+                    <div
+                      role="status"
+                      className={`rounded-xl border px-4 py-3 text-xs font-medium leading-relaxed ${
+                        feedback.kind === 'success'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : feedback.kind === 'warning'
+                            ? 'bg-amber-50 border-amber-200 text-amber-950'
+                            : 'bg-red-50 border-red-200 text-red-900'
+                      }`}
+                    >
+                      {feedback.text}
+                    </div>
+                  )}
                 </form>
               </div>
             </div>
@@ -2160,8 +2266,26 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                     disabled={submittingVerify || wallet.balanceKobo < (personalisationService?.priceKobo || 23000)}
                     className="px-6 py-3.5 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white min-h-[48px]"
                   >
-                    {submittingVerify ? 'Submitting…' : 'Submit'}
+                    {submittingVerify
+                      ? 'Submitting…'
+                      : wallet.balanceKobo < (personalisationService?.priceKobo || 23000)
+                        ? 'Insufficient Balance — Fund Wallet'
+                        : `Submit (${formatNaira(personalisationService?.priceKobo || 23000)})`}
                   </button>
+                  {feedback && (
+                    <div
+                      role="status"
+                      className={`rounded-xl border px-4 py-3 text-xs font-medium leading-relaxed ${
+                        feedback.kind === 'success'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : feedback.kind === 'warning'
+                            ? 'bg-amber-50 border-amber-200 text-amber-950'
+                            : 'bg-red-50 border-red-200 text-red-900'
+                      }`}
+                    >
+                      {feedback.text}
+                    </div>
+                  )}
                 </form>
               </div>
 
@@ -2298,8 +2422,26 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                     disabled={submittingVerify || wallet.balanceKobo < (ipeService?.priceKobo || 49900)}
                     className="px-6 py-3.5 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white min-h-[48px]"
                   >
-                    {submittingVerify ? 'Submitting…' : 'Submit'}
+                    {submittingVerify
+                      ? 'Submitting…'
+                      : wallet.balanceKobo < (ipeService?.priceKobo || 49900)
+                        ? 'Insufficient Balance — Fund Wallet'
+                        : `Submit (${formatNaira(ipeService?.priceKobo || 49900)})`}
                   </button>
+                  {feedback && (
+                    <div
+                      role="status"
+                      className={`rounded-xl border px-4 py-3 text-xs font-medium leading-relaxed ${
+                        feedback.kind === 'success'
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : feedback.kind === 'warning'
+                            ? 'bg-amber-50 border-amber-200 text-amber-950'
+                            : 'bg-red-50 border-red-200 text-red-900'
+                      }`}
+                    >
+                      {feedback.text}
+                    </div>
+                  )}
                 </form>
               </div>
 
@@ -2408,7 +2550,6 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                               {active && <CheckCircle2 className="h-4 w-4 text-[#0D5C2F]" />}
                             </div>
                             <p className="text-[11px] text-slate-600">{slip.note}</p>
-                            <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Illustrative preview · Not an official document</p>
                           </button>
                         );
                       })}
@@ -2479,6 +2620,20 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       ? 'Insufficient Balance — Fund Wallet'
                       : `Submit (${formatNaira(selectedService.priceKobo)})`}
                 </button>
+                {feedback && (
+                  <div
+                    role="status"
+                    className={`rounded-xl border px-4 py-3 text-xs font-medium leading-relaxed ${
+                      feedback.kind === 'success'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                        : feedback.kind === 'warning'
+                          ? 'bg-amber-50 border-amber-200 text-amber-950'
+                          : 'bg-red-50 border-red-200 text-red-900'
+                    }`}
+                  >
+                    {feedback.text}
+                  </div>
+                )}
               </form>
             </div>
           )}
@@ -2497,6 +2652,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
                   {([
                     { id: 'ALL', label: 'All History' },
+                    { id: 'PENDING', label: 'Pending' },
+                    { id: 'SUCCEEDED', label: 'Succeeded' },
+                    { id: 'FAILED', label: 'Failed' },
                     { id: 'SLIPS', label: 'Completed Slips' },
                     { id: 'NIN', label: 'NIN & Slips' },
                     { id: 'BVN', label: 'BVN' },
@@ -2642,7 +2800,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
               <div className="rounded-2xl bg-white border border-slate-200 p-6 space-y-4">
                 <div>
                   <h2 className="font-display text-lg font-bold text-[#083D1F]">Dedicated Bank Transfer Account</h2>
-                  <p className="mt-1 text-xs text-slate-600">Request a personal bank account for wallet deposits. Transfer directly from any bank; Smart Verify credits your wallet only after Paystack confirms the transfer.</p>
+                  <p className="mt-1 text-xs text-slate-600">Request a personal bank account for wallet deposits. Transfer directly from any bank; SmartVarfy credits your wallet only after Paystack confirms the transfer.</p>
                 </div>
                 {dedicatedAccount?.status === 'active' && dedicatedAccount.accountNumber ? (
                   <div className="rounded-xl bg-[#EEF6F1] border border-[#C6E0D0] p-4 space-y-2">
@@ -2682,7 +2840,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                         </div>
                         <label className="flex items-start gap-2 text-xs text-slate-700">
                           <input type="checkbox" checked={dvaConsent} onChange={(e) => setDvaConsent(e.target.checked)} className="mt-0.5" />
-                          <span>I authorize Smart Verify to send these details securely to Paystack for identity validation and dedicated-account assignment. Smart Verify will not store my BVN or linked bank-account number.</span>
+                          <span>I authorize SmartVarfy to send these details securely to Paystack for identity validation and dedicated-account assignment. SmartVarfy will not store my BVN or linked bank-account number.</span>
                         </label>
                         <button type="submit" disabled={dvaLoading || !dvaBankSlug} className="px-5 py-3 rounded-xl bg-[#0D5C2F] text-white text-sm font-semibold disabled:opacity-60">
                           {dvaLoading ? 'Submitting securely…' : 'Request My Bank Account'}
@@ -3125,9 +3283,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   )}
                 </div>
                 <div className="divide-y divide-slate-100">
-                  {notifications.length === 0 ? (
-                    <p className="p-6 text-sm text-slate-500">No notifications yet.</p>
-                  ) : notifications.map((n) => (
+                  {bellNotifications.length === 0 ? (
+                    <p className="p-6 text-sm text-slate-500">No deposit notifications or admin messages yet.</p>
+                  ) : bellNotifications.map((n) => (
                     <div key={n.id} className={`px-5 py-3.5 ${n.isRead ? 'bg-white' : 'bg-[#EEF6F1]/60'}`}>
                       <div className="flex items-start justify-between gap-4">
                         <p className="text-sm font-semibold text-[#083D1F]">{n.title}</p>
@@ -3191,22 +3349,50 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 };
 
 interface ServiceTileProps {
-  icon: React.ReactNode;
+  icon?: React.ReactNode;
+  imageSrc?: string;
+  imageAlt?: string;
+  imageVariant?: 'icon' | 'card';
   label: string;
   sub?: string;
   onClick: () => void;
 }
 
-const ServiceTile: React.FC<ServiceTileProps> = ({ icon, label, sub, onClick }) => (
+const ServiceTile: React.FC<ServiceTileProps> = ({
+  icon,
+  imageSrc,
+  imageAlt,
+  imageVariant = 'icon',
+  label,
+  sub,
+  onClick,
+}) => (
   <button
     type="button"
     onClick={onClick}
-    className="group rounded-2xl bg-[#F3F6F4] hover:bg-[#EEF6F1] border border-slate-200 hover:border-[#0D5C2F] p-4 flex flex-col items-center justify-center text-center gap-2 transition-colors min-h-[108px]"
+    className="group rounded-xl bg-[#F3F6F4] hover:bg-[#EEF6F1] border border-slate-200 hover:border-[#0D5C2F] p-2.5 sm:p-3 flex flex-col items-center justify-center text-center gap-1.5 transition-colors min-h-[100px] sm:min-h-[108px]"
   >
-    <span className="w-10 h-10 rounded-full bg-white border border-slate-200 group-hover:border-[#0D5C2F] flex items-center justify-center text-[#0D5C2F] transition-colors">
-      {icon}
-    </span>
-    <span className="font-display text-xs sm:text-sm font-semibold text-[#083D1F] leading-snug">{label}</span>
-    {sub && <span className="text-[11px] text-slate-500 font-medium">{sub}</span>}
+    {imageSrc ? (
+      <span
+        className={`bg-white border border-slate-200 group-hover:border-[#0D5C2F] flex items-center justify-center overflow-hidden shadow-xs transition-colors ${
+          imageVariant === 'card'
+            ? 'w-16 h-11 sm:w-[72px] sm:h-12 rounded-lg p-0.5'
+            : 'w-11 h-11 sm:w-12 sm:h-12 rounded-xl p-1'
+        }`}
+      >
+        <img
+          src={imageSrc}
+          alt={imageAlt || label}
+          className="w-full h-full object-contain"
+          loading="lazy"
+        />
+      </span>
+    ) : (
+      <span className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-white border border-slate-200 group-hover:border-[#0D5C2F] flex items-center justify-center text-[#0D5C2F] transition-colors">
+        {icon}
+      </span>
+    )}
+    <span className="font-display text-[11px] sm:text-xs font-semibold text-[#083D1F] leading-tight line-clamp-2">{label}</span>
+    {sub && <span className="text-[10px] text-slate-500 font-medium leading-tight line-clamp-1">{sub}</span>}
   </button>
 );

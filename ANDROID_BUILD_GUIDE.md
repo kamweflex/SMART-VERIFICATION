@@ -1,6 +1,6 @@
-# SmartVerify — Native Android Build Guide (Capacitor)
+# SmartVarfy — Native Android Build Guide (Capacitor)
 
-The native Capacitor Android project is already generated in the `android/` directory (`appId: ng.smartverify.app`, `appName: SmartVerify`, deep forest green splash `#083D1F` and status bar `#0D5C2F`) and synced with the web bundle in `dist/`.
+The native Capacitor Android project is already generated in the `android/` directory (`appId: ng.smartvarfy.app`, `appName: SmartVarfy`, deep forest green splash `#083D1F` and status bar `#0D5C2F`) and synced with the web bundle in `dist/`.
 
 The web app, PWA, and Android app share the exact same React UI, Express API backend, PostgreSQL database, Hubbu verification routing, Paystack wallet funding, authentication sessions, and 4-digit Transaction PIN flow.
 
@@ -80,10 +80,10 @@ jobs:
         run: ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with:
-          name: smartverify-debug-apk
+          name: smartvarfy-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
 ```
-Push to GitHub, open the **Actions** tab, and download the compiled `smartverify-debug-apk` artifact.
+Push to GitHub, open the **Actions** tab, and download the compiled `smartvarfy-debug-apk` artifact.
 
 ## Shared Authentication Notes
 

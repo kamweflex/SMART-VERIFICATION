@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/index.ts';
-import { notifications, users, walletTransactions, wallets } from '../../db/schema.ts';
+import { users, walletTransactions, wallets } from '../../db/schema.ts';
 import { requireAuth, type AuthRequest } from '../auth.ts';
 import { generateReference, maskPhone, verifyPassword } from '../crypto.ts';
 import { createRateLimiter } from '../rateLimit.ts';
@@ -17,6 +17,15 @@ import {
   type CableProvider,
   type VtuNetwork,
 } from '../megadata4uClient.ts';
+import {
+  computeAirtimeSellingPriceKobo,
+  computeCableSellingPriceKobo,
+  computeDataSellingPriceKobo,
+  computeElectricitySellingPriceKobo,
+  computeExamSellingPriceKobo,
+  loadVirtualPricing,
+} from '../virtualPricing.ts';
+import { checkAndAlertLowProviderBalance } from '../lowBalanceAlert.ts';
 
 const router = Router();
 
@@ -82,17 +91,62 @@ router.get('/catalog', requireAuth, async (req: AuthRequest, res) => {
   }
 
   const userId = req.authUser!.id;
-  const [[userRow], catResult] = await Promise.all([
+  const [[userRow], catResult, pricing] = await Promise.all([
     db.select({ transactionPinHash: users.transactionPinHash }).from(users).where(eq(users.id, userId)).limit(1),
     fetchMegadata4uCatalog(req.query['refresh'] === '1'),
+    loadVirtualPricing(),
   ]);
 
   if (!catResult.ok || !catResult.catalog) {
     res.status(502).json({
       ok: false,
-      error: catResult.error || 'Unable to load live VTU catalogue right now.',
+      error: 'Service is temporarily busy. Please try again in a few minutes.',
     });
     return;
+  }
+
+  // Apply admin selling prices without exposing raw provider cost or markup configuration.
+  const dataPlans = {
+    MTN: catResult.catalog.dataPlans.MTN.map((p) => ({
+      ...p,
+      priceKobo: computeDataSellingPriceKobo(pricing, 'MTN', p.id, p.priceKobo).priceKobo,
+    })),
+    AIRTEL: catResult.catalog.dataPlans.AIRTEL.map((p) => ({
+      ...p,
+      priceKobo: computeDataSellingPriceKobo(pricing, 'AIRTEL', p.id, p.priceKobo).priceKobo,
+    })),
+    GLO: catResult.catalog.dataPlans.GLO.map((p) => ({
+      ...p,
+      priceKobo: computeDataSellingPriceKobo(pricing, 'GLO', p.id, p.priceKobo).priceKobo,
+    })),
+    '9MOBILE': catResult.catalog.dataPlans['9MOBILE'].map((p) => ({
+      ...p,
+      priceKobo: computeDataSellingPriceKobo(pricing, '9MOBILE', p.id, p.priceKobo).priceKobo,
+    })),
+  };
+
+  const cablePlans = {
+    GOTV: catResult.catalog.cablePlans.GOTV.map((p) => ({
+      ...p,
+      priceKobo: computeCableSellingPriceKobo(pricing, 'GOTV', p.id, p.priceKobo).priceKobo,
+    })),
+    DSTV: catResult.catalog.cablePlans.DSTV.map((p) => ({
+      ...p,
+      priceKobo: computeCableSellingPriceKobo(pricing, 'DSTV', p.id, p.priceKobo).priceKobo,
+    })),
+    STARTIMES: catResult.catalog.cablePlans.STARTIMES.map((p) => ({
+      ...p,
+      priceKobo: computeCableSellingPriceKobo(pricing, 'STARTIME', p.id, p.priceKobo).priceKobo,
+    })),
+  };
+
+  const examPrices: Record<string, { amount: number; priceKobo: number }> = {};
+  for (const [name, info] of Object.entries(catResult.catalog.examPrices)) {
+    const computed = computeExamSellingPriceKobo(pricing, name, info.priceKobo);
+    examPrices[name] = {
+      amount: Math.round(computed.priceKobo) / 100,
+      priceKobo: computed.priceKobo,
+    };
   }
 
   res.json({
@@ -110,10 +164,14 @@ router.get('/catalog', requireAuth, async (req: AuthRequest, res) => {
       { code: 'STARTIME', id: CABLE_IDS.STARTIME, label: 'Startimes' },
     ],
     discos: DISCO_LIST,
-    dataPlans: catResult.catalog.dataPlans,
-    cablePlans: catResult.catalog.cablePlans,
-    examPrices: catResult.catalog.examPrices,
+    dataPlans,
+    cablePlans,
+    examPrices,
     airtimePercentages: catResult.catalog.airtimePercentages,
+    pricingRules: {
+      airtimePercent: pricing.airtimePercent,
+      electricityFeeKobo: pricing.electricityFeeKobo,
+    },
   });
 });
 
@@ -140,7 +198,7 @@ router.get('/validate-iuc', requireAuth, async (req, res) => {
   });
 
   if (!result.ok || !result.data) {
-    res.status(502).json({ ok: false, error: result.error || 'Could not validate smart card number.' });
+    res.status(502).json({ ok: false, error: 'Service is temporarily busy. Please try again in a few seconds.' });
     return;
   }
 
@@ -186,7 +244,7 @@ router.get('/validate-meter', requireAuth, async (req, res) => {
   });
 
   if (!result.ok || !result.data) {
-    res.status(502).json({ ok: false, error: result.error || 'Could not validate meter number.' });
+    res.status(502).json({ ok: false, error: 'Service is temporarily busy. Please try again in a few seconds.' });
     return;
   }
 
@@ -283,7 +341,8 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
     return;
   }
 
-  // Resolve authoritative server-side pricing & provider payload from live catalog.
+  // Resolve authoritative server-side pricing & provider payload from live catalog + admin overrides.
+  const pricing = await loadVirtualPricing();
   let chargeKobo = 0;
   let description = '';
   let endpointPath: '/api/data/' | '/api/topup/' | '/api/cablesub/' | '/api/billpayment/' | '/api/epin/';
@@ -291,7 +350,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
   let metaDetails: Record<string, unknown> = { provider: 'megadata4u', serviceType: input.serviceType };
 
   if (input.serviceType === 'airtime') {
-    chargeKobo = input.amountNaira * 100;
+    chargeKobo = computeAirtimeSellingPriceKobo(pricing, input.amountNaira);
     endpointPath = '/api/topup/';
     providerPayload = {
       network: NETWORK_IDS[input.network as VtuNetwork],
@@ -305,7 +364,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
   } else if (input.serviceType === 'data') {
     const cat = await fetchMegadata4uCatalog(false);
     if (!cat.ok || !cat.catalog) {
-      res.status(502).json({ error: cat.error || 'Could not verify live data plan pricing.' });
+      res.status(502).json({ error: 'Service is temporarily busy. Please try again in a few minutes.' });
       return;
     }
     const plan = cat.catalog.dataPlans[input.network].find((p) => p.id === input.planId);
@@ -313,7 +372,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       res.status(400).json({ error: 'Selected data plan is no longer available. Refresh the plan list and try again.' });
       return;
     }
-    chargeKobo = plan.priceKobo;
+    chargeKobo = computeDataSellingPriceKobo(pricing, input.network, plan.id, plan.priceKobo).priceKobo;
     endpointPath = '/api/data/';
     providerPayload = {
       network: NETWORK_IDS[input.network as VtuNetwork],
@@ -333,7 +392,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
   } else if (input.serviceType === 'cable') {
     const cat = await fetchMegadata4uCatalog(false);
     if (!cat.ok || !cat.catalog) {
-      res.status(502).json({ error: cat.error || 'Could not verify live cable package pricing.' });
+      res.status(502).json({ error: 'Service is temporarily busy. Please try again in a few minutes.' });
       return;
     }
     const cableBucket =
@@ -347,7 +406,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       res.status(400).json({ error: 'Selected cable package is no longer available. Refresh and try again.' });
       return;
     }
-    chargeKobo = plan.priceKobo;
+    chargeKobo = computeCableSellingPriceKobo(pricing, input.cablename, plan.id, plan.priceKobo).priceKobo;
     endpointPath = '/api/cablesub/';
     providerPayload = {
       cablename: CABLE_IDS[input.cablename as CableProvider],
@@ -368,7 +427,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       res.status(400).json({ error: 'Unsupported electricity distribution company.' });
       return;
     }
-    chargeKobo = input.amountNaira * 100;
+    chargeKobo = computeElectricitySellingPriceKobo(pricing, input.amountNaira);
     endpointPath = '/api/billpayment/';
     providerPayload = {
       disco_name: disco.id,
@@ -383,11 +442,12 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       meterType: input.meterType,
       recipient: maskPhone(input.meterNumber),
       amountNaira: input.amountNaira,
+      serviceFeeKobo: pricing.electricityFeeKobo,
     };
   } else {
     const cat = await fetchMegadata4uCatalog(false);
     if (!cat.ok || !cat.catalog) {
-      res.status(502).json({ error: cat.error || 'Could not verify live exam PIN pricing.' });
+      res.status(502).json({ error: 'Service is temporarily busy. Please try again in a few minutes.' });
       return;
     }
     const exam = cat.catalog.examPrices[input.examName];
@@ -395,7 +455,8 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       res.status(400).json({ error: `${input.examName} exam PIN is currently unavailable.` });
       return;
     }
-    chargeKobo = exam.priceKobo * input.quantity;
+    const unitKobo = computeExamSellingPriceKobo(pricing, input.examName, exam.priceKobo).priceKobo;
+    chargeKobo = unitKobo * input.quantity;
     endpointPath = '/api/epin/';
     providerPayload = {
       exam_name: input.examName,
@@ -465,7 +526,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
     ...metaDetails,
     providerReference: outcome.providerReference,
     providerStatus: outcome.providerStatus,
-    providerMessage: outcome.message,
+    providerMessage: outcome.customerMessage,
     token: outcome.token || null,
     pins: outcome.pins || null,
   };
@@ -476,11 +537,12 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       .set({ status: 'completed', metadataJson: finalMeta })
       .where(eq(walletTransactions.id, reservation.txId));
 
-    await db.insert(notifications).values({
-      userId,
-      title: 'VTU Order Completed',
-      message: `${description} succeeded (Ref: ${orderReference}).`,
-      type: 'success',
+    // Non-blocking balance check to alert admin email & bell if below threshold.
+    void checkAndAlertLowProviderBalance({
+      fetchBalance: async () => {
+        const refreshed = await fetchMegadata4uCatalog(true);
+        return refreshed.catalog?.account?.accountBalance ?? null;
+      },
     });
 
     res.json({
@@ -493,7 +555,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       description,
       token: outcome.token || null,
       pins: outcome.pins || null,
-      message: outcome.message,
+      message: outcome.customerMessage,
     });
     return;
   }
@@ -540,12 +602,16 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       return after;
     });
 
-    await db.insert(notifications).values({
-      userId,
-      title: 'VTU Order Refunded',
-      message: `${description} failed and ₦${(chargeKobo / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })} was refunded automatically.`,
-      type: 'warning',
-    });
+    if (outcome.isProviderBalanceIssue) {
+      void checkAndAlertLowProviderBalance({
+        reason: 'Customer order could not be completed because provider balance is low.',
+        force: true,
+        fetchBalance: async () => {
+          const refreshed = await fetchMegadata4uCatalog(true);
+          return refreshed.catalog?.account?.accountBalance ?? null;
+        },
+      });
+    }
 
     res.status(502).json({
       ok: false,
@@ -553,7 +619,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       refunded: true,
       reference: orderReference,
       balanceKobo: refundBalance,
-      error: outcome.message || 'Order failed and your wallet has been refunded automatically.',
+      error: outcome.customerMessage,
     });
     return;
   }
@@ -564,12 +630,16 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
     .set({ status: 'pending', metadataJson: finalMeta })
     .where(eq(walletTransactions.id, reservation.txId));
 
-  await db.insert(notifications).values({
-    userId,
-    title: 'VTU Order Processing',
-    message: `${description} is currently processing (Ref: ${orderReference}).`,
-    type: 'info',
-  });
+  if (outcome.isProviderBalanceIssue) {
+    void checkAndAlertLowProviderBalance({
+      reason: 'Customer order paused because provider balance is low.',
+      force: true,
+      fetchBalance: async () => {
+        const refreshed = await fetchMegadata4uCatalog(true);
+        return refreshed.catalog?.account?.accountBalance ?? null;
+      },
+    });
+  }
 
   res.status(202).json({
     ok: true,
@@ -579,7 +649,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
     amountKobo: chargeKobo,
     balanceKobo: reservation.balanceAfter,
     description,
-    message: outcome.message,
+    message: outcome.customerMessage,
   });
 });
 

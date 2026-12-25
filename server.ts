@@ -10,6 +10,7 @@ import adminRoutes from './src/server/routes/adminRoutes.ts';
 import webhookRoutes from './src/server/routes/webhookRoutes.ts';
 import developerApiRoutes, { customerApiKeyRoutes } from './src/server/routes/developerApiRoutes.ts';
 import megadata4uRoutes from './src/server/routes/megadata4uRoutes.ts';
+import optimizerRoutes from './src/server/routes/optimizerRoutes.ts';
 import vtuCustomerRoutes from './src/server/routes/vtuCustomerRoutes.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -76,6 +77,35 @@ async function startServer() {
     next();
   });
 
+  // Strict allowlist CORS for split Cloudflare Pages frontend + separate API subdomain.
+  // Never reflects arbitrary origins or uses wildcard '*' with credentials.
+  const normalizeOrigin = (raw: string): string => raw.trim().replace(/\/+$/, '');
+  const allowedOrigins = new Set(
+    [
+      ...(process.env['ALLOWED_ORIGINS'] || '').split(','),
+      process.env['APP_URL'] || '',
+    ]
+      .map(normalizeOrigin)
+      .filter((origin) => /^https?:\/\/[^/\s]+$/i.test(origin)),
+  );
+
+  app.use((req, res, next) => {
+    const reqOrigin = typeof req.headers.origin === 'string' ? normalizeOrigin(req.headers.origin) : '';
+    if (reqOrigin && allowedOrigins.has(reqOrigin)) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+      res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, X-Slip-Source');
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
+    next();
+  });
+
   // Capture raw body for payment webhook HMAC signature verification
   app.use(
     express.json({
@@ -91,7 +121,7 @@ async function startServer() {
     res.status(databaseReady ? 200 : 503).json({
       ok: databaseReady,
       ready: databaseReady,
-      service: 'SmartVerify API',
+      service: 'SmartVarfy API',
       database: databaseReady ? 'ready' : 'initializing',
     });
   });
@@ -113,6 +143,7 @@ async function startServer() {
   app.use('/api/webhooks', webhookRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/api/admin/megadata4u', megadata4uRoutes);
+  app.use('/api/admin/optimizer', optimizerRoutes);
   app.use('/api/v1', developerApiRoutes);
   app.use('/api/customer/vtu', vtuCustomerRoutes);
   app.use('/api/customer', customerApiKeyRoutes);
@@ -128,14 +159,31 @@ async function startServer() {
   let frontendReady = isProduction;
   if (isProduction) {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
+    app.use(
+      express.static(distPath, {
+        etag: true,
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.replace(/\\/g, '/');
+          if (normalized.endsWith('/index.html') || normalized.endsWith('/sw.js')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (/\/assets\/(services|slips|vtu)\//.test(normalized)) {
+            res.setHeader('Cache-Control', 'public, max-age=604800');
+          } else if (/\/assets\/.*\.(js|mjs|css|woff2?)$/i.test(normalized)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+          }
+        },
+      }),
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {
     app.use((_req, res, next) => {
       if (!frontendReady) {
-        return res.status(503).send('SmartVerify frontend is initializing. Please retry shortly.');
+        return res.status(503).send('SmartVarfy frontend is initializing. Please retry shortly.');
       }
       next();
     });
@@ -150,11 +198,11 @@ async function startServer() {
   // Bind the required platform port before connecting to SQL or applying migrations.
   // This lets Google AI Studio finish its container startup while initialization runs.
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SmartVerify server listening on http://0.0.0.0:${PORT}`);
+    console.log(`SmartVarfy server listening on http://0.0.0.0:${PORT}`);
   });
 
   server.on('error', (err) => {
-    console.error('SmartVerify HTTP server error:', err);
+    console.error('SmartVarfy HTTP server error:', err);
     process.exitCode = 1;
   });
 
@@ -230,7 +278,7 @@ export class ErrorOverlay extends BaseElement {}
     });
     app.use(vite.middlewares);
     frontendReady = true;
-    console.log('SmartVerify Vite frontend initialization completed.');
+    console.log('SmartVarfy Vite frontend initialization completed.');
   }
 
   // Verify required schema after the HTTP listener is ready. The app account performs
@@ -240,7 +288,7 @@ export class ErrorOverlay extends BaseElement {}
     try {
       await verifyStartupSchema();
       databaseReady = true;
-      console.log('SmartVerify database initialization completed.');
+      console.log('SmartVarfy database initialization completed.');
     } catch (err) {
       console.error('Database initialization failed; will retry:', err instanceof Error ? err.message : 'unknown error');
       await new Promise((resolve) => setTimeout(resolve, retryDelayMs));

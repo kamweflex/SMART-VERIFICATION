@@ -76,12 +76,15 @@ router.get('/services', async (_req, res) => {
       const hubbuDefaultReady =
         provider.providerName.trim().toLowerCase() === 'hubbu' &&
         (providerOperation === 'nin.verify' || providerOperation === 'bvn.verify');
+      const hasLiveCredentials =
+        provider.environment === 'mock' || (!provider.keyMissingInLiveMode && Boolean(provider.apiKey));
       return {
         ...rest,
         isProviderReady:
           provider.environment === 'mock' ||
-          hubbuDefaultReady ||
-          Boolean(provider.endpointMappings[providerOperation]?.path?.trim().startsWith('/')),
+          (hasLiveCredentials &&
+            (hubbuDefaultReady ||
+              Boolean(provider.endpointMappings[providerOperation]?.path?.trim().startsWith('/')))),
       };
     });
     res.json({
@@ -583,13 +586,6 @@ router.post('/customer/verifications', requireAuth, verifyLimiter, async (req: A
           })
           .where(eq(verificationRequests.id, verReq.id));
 
-        await createNotification({
-          userId,
-          title: 'Verification Completed — Payment Not Collected',
-          message: `The provider completed ${service.name}, but the wallet balance was no longer sufficient. No charge was made. Contact support with Ref ${verReq.reference}.`,
-          type: 'warning',
-        });
-
         res.status(402).json({
           reference: verReq.reference,
           status: 'needs_reconciliation',
@@ -598,13 +594,6 @@ router.post('/customer/verifications', requireAuth, verifyLimiter, async (req: A
         });
         return;
       }
-
-      await createNotification({
-        userId,
-        title: `${service.name} Completed`,
-        message: `Ref ${verReq.reference} (${maskedId}) finished with status ${adapterResult.providerStatus}.`,
-        type: 'success',
-      });
 
       await writeAuditLog({
         actorUserId: userId,
@@ -649,13 +638,6 @@ router.post('/customer/verifications', requireAuth, verifyLimiter, async (req: A
         })
         .where(eq(verificationRequests.id, verReq.id));
 
-      await createNotification({
-        userId,
-        title: 'Verification Pending Reconciliation',
-        message: `Ref ${verReq.reference} timed out before confirmation. Use "Check Status" before retrying so you are not double-charged.`,
-        type: 'warning',
-      });
-
       res.status(202).json({
         reference: verReq.reference,
         serviceName: service.name,
@@ -683,13 +665,6 @@ router.post('/customer/verifications', requireAuth, verifyLimiter, async (req: A
         completedAt: new Date(),
       })
       .where(eq(verificationRequests.id, verReq.id));
-
-    await createNotification({
-      userId,
-      title: `${service.name} Failed — No Charge`,
-      message: `${service.name} (Ref ${verReq.reference}) was not successful. Your wallet was not charged.`,
-      type: 'warning',
-    });
 
     res.status(422).json({
       reference: verReq.reference,
@@ -1434,7 +1409,7 @@ router.get('/customer/wallet/dedicated-account/providers', requireAuth, async (_
 });
 
 // Request a customer-linked Paystack DVA. BVN/account details are sent to Paystack only;
-// they are deliberately not persisted in Smart Verify.
+// they are deliberately not persisted in SmartVarfy.
 router.post('/customer/wallet/dedicated-account/request', requireAuth, async (req: AuthRequest, res) => {
   const schema = z.object({
     preferredBank: z.string().min(2).max(80),
@@ -1611,7 +1586,7 @@ router.post('/customer/wallet/initialize-funding', requireAuth, async (req: Auth
       });
       return;
     }
-    // In live mode Paystack creates the reference. Smart Verify only stores it
+    // In live mode Paystack creates the reference. SmartVarfy only stores it
     // after Paystack has initialized checkout successfully.
     let reference = '';
     let authorizationUrl: string | null = null;

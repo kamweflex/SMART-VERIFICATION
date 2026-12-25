@@ -1,16 +1,18 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
   BarChart3,
   Download,
   FileSearch,
+  Gauge,
   KeyRound,
   LogOut,
   Menu,
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  UserCog,
   Users,
   Wallet,
   X,
@@ -27,7 +29,11 @@ import {
 import { BrandMark } from '../components/BrandMark.tsx';
 import { StatusText } from '../components/StatusText.tsx';
 import { Megadata4uAdminPanel } from '../components/Megadata4uAdminPanel.tsx';
+import { NotificationBellMenu, type BackendNotificationRow } from '../components/NotificationBellMenu.tsx';
+import { SiteOptimizerPanel } from '../components/SiteOptimizerPanel.tsx';
+import { AdminTeamPanel } from '../components/AdminTeamPanel.tsx';
 import { apiRequest, downloadAuthenticatedFile, formatDateTime, formatNaira } from '../lib/api.ts';
+import { showToast } from '../lib/buttonActivity.ts';
 import type {
   ApiConfigSummary,
   ApiRequestLogRow,
@@ -57,7 +63,7 @@ const MAPPABLE_OPERATIONS: Array<{ key: string; label: string; hint: string }> =
   { key: 'slips.download', label: 'Slips Download (GET)', hint: 'e.g. /slips/download' },
 ];
 
-type AdminTab = 'overview' | 'customers' | 'verifications' | 'pricing' | 'api' | 'finance' | 'logs' | 'megadata4u';
+type AdminTab = 'overview' | 'customers' | 'verifications' | 'pricing' | 'api' | 'finance' | 'logs' | 'megadata4u' | 'optimizer' | 'admins';
 
 interface AdminConsoleProps {
   user: UserProfile;
@@ -77,7 +83,13 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
   const [tab, setTab] = useState<AdminTab>('overview');
   const [tabHistory, setTabHistory] = useState<AdminTab[]>([]);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [feedback, setFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [feedback, setFeedbackState] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const setFeedback = useCallback((next: { kind: 'success' | 'error'; text: string } | null) => {
+    setFeedbackState(next);
+    if (next) {
+      showToast({ kind: next.kind, text: next.text });
+    }
+  }, []);
 
   const navigateTab = useCallback((next: AdminTab) => {
     setTab((prev) => {
@@ -132,6 +144,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     checkedAt: string;
   } | null>(null);
   const [checkingBalance, setCheckingBalance] = useState(false);
+  const [routeProbeResults, setRouteProbeResults] = useState<
+    Record<string, { httpStatus: number | null; state: 'reachable' | 'not_found' | 'error'; note: string }>
+  >({});
+  const [probingRoutes, setProbingRoutes] = useState(false);
+  const [probeMessage, setProbeMessage] = useState<{ kind: 'success' | 'error' | 'warning'; text: string } | null>(null);
   const [apiForm, setApiForm] = useState({
     providerName: 'Hubbu',
     baseUrl: '',
@@ -153,6 +170,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
   const [auditLogs, setAuditLogs] = useState<AuditLogRow[]>([]);
   const [apiLogs, setApiLogs] = useState<ApiRequestLogRow[]>([]);
+  const [adminNotifications, setAdminNotifications] = useState<BackendNotificationRow[]>([]);
+  const [adminMsgForm, setAdminMsgForm] = useState<{
+    target: 'all' | 'single';
+    userId: string;
+    title: string;
+    message: string;
+    type: 'info' | 'success' | 'warning';
+  }>({ target: 'all', userId: '', title: '', message: '', type: 'info' });
+  const [sendingAdminMsg, setSendingAdminMsg] = useState(false);
 
   const loadOverview = useCallback(async () => {
     try {
@@ -220,6 +246,70 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     }
   }, []);
 
+  const handleResolveVerification = async (reference: string, action: 'approve' | 'fail') => {
+    try {
+      const res = await apiRequest<{ ok: boolean; message: string }>(
+        `/api/admin/verifications/${encodeURIComponent(reference)}/resolve`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ action }),
+        },
+      );
+      setFeedback({ kind: 'success', text: res.message });
+      await Promise.all([loadVerifications(), loadOverview()]);
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Unable to update verification.' });
+    }
+  };
+
+  const loadAdminNotifications = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ ok: boolean; notifications: BackendNotificationRow[] }>(
+        '/api/admin/notifications',
+      );
+      setAdminNotifications(res.notifications || []);
+    } catch {
+      // Silently skip notification poll failure
+    }
+  }, []);
+
+  const handleMarkAdminNotificationsRead = useCallback(async () => {
+    try {
+      await apiRequest('/api/admin/notifications/mark-read', { method: 'POST' });
+      setAdminNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    } catch {
+      // Ignore error
+    }
+  }, []);
+
+  const handleSendAdminMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSendingAdminMsg(true);
+    try {
+      const payload = {
+        target: adminMsgForm.target,
+        userId: adminMsgForm.target === 'single' ? Number(adminMsgForm.userId) : undefined,
+        title: adminMsgForm.title.trim(),
+        message: adminMsgForm.message.trim(),
+        type: adminMsgForm.type,
+      };
+      const res = await apiRequest<{ ok: boolean; message: string }>('/api/admin/notifications/send', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setAdminMsgForm((prev) => ({ ...prev, title: '', message: '' }));
+      setFeedback({ kind: 'success', text: res.message });
+    } catch (err) {
+      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Unable to send message.' });
+    } finally {
+      setSendingAdminMsg(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadAdminNotifications();
+  }, [loadAdminNotifications]);
+
   const loadApiConfig = useCallback(async () => {
     try {
       const data = await apiRequest<{ config: ApiConfigSummary; stats: { totalCalls: number; errorCalls: number } }>('/api/admin/api-config');
@@ -267,15 +357,21 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     }
   }, []);
 
+  const adminPerms = useMemo(() => user.admin?.permissions || [], [user.admin?.permissions]);
+  const hasPermission = useCallback(
+    (code: string) => adminPerms.includes(code) || (code === 'admins:manage' && user.admin?.roleName === 'Super Admin'),
+    [adminPerms, user.admin?.roleName],
+  );
+
   useEffect(() => {
-    if (tab === 'overview') loadOverview();
-    if (tab === 'customers') loadCustomers(customerSearch, customerRoleFilter);
-    if (tab === 'verifications') loadVerifications();
-    if (tab === 'pricing') loadServices();
-    if (tab === 'api') loadApiConfig();
-    if (tab === 'finance') loadFinance();
-    if (tab === 'logs') loadLogs();
-  }, [tab, loadOverview, loadCustomers, customerSearch, customerRoleFilter, loadVerifications, loadServices, loadApiConfig, loadFinance, loadLogs]);
+    if (tab === 'overview' && hasPermission('overview:read')) loadOverview();
+    if (tab === 'customers' && hasPermission('customers:manage')) loadCustomers(customerSearch, customerRoleFilter);
+    if (tab === 'verifications' && hasPermission('verifications:read')) loadVerifications();
+    if (tab === 'pricing' && hasPermission('pricing:manage')) loadServices();
+    if (tab === 'api' && hasPermission('api_config:manage')) loadApiConfig();
+    if (tab === 'finance' && hasPermission('finance:manage')) loadFinance();
+    if (tab === 'logs' && hasPermission('audit:read')) loadLogs();
+  }, [tab, hasPermission, loadOverview, loadCustomers, customerSearch, customerRoleFilter, loadVerifications, loadServices, loadApiConfig, loadFinance, loadLogs]);
 
   const handleToggleCustomerStatus = async (c: CustomerSummaryRow) => {
     const nextStatus = c.accountStatus === 'active' ? 'suspended' : 'active';
@@ -392,6 +488,54 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     }
   };
 
+  const handleProbeRoutes = async () => {
+    setProbingRoutes(true);
+    setProbeMessage(null);
+    try {
+      const cleanedMappings: Record<string, { path: string; method: 'POST' | 'GET' }> = {};
+      for (const [op, entry] of Object.entries(apiForm.endpointMappings)) {
+        const trimmedPath = (entry?.path || '').trim();
+        if (trimmedPath.startsWith('/')) {
+          cleanedMappings[op] = {
+            path: trimmedPath,
+            method: entry.method === 'GET' ? 'GET' : 'POST',
+          };
+        }
+      }
+      const res = await apiRequest<{
+        ok: boolean;
+        checkedAt: string;
+        results: Record<string, { httpStatus: number | null; state: 'reachable' | 'not_found' | 'error'; note: string }>;
+      }>('/api/admin/api-config/probe-routes', {
+        method: 'POST',
+        body: JSON.stringify({ endpointMappings: cleanedMappings }),
+      });
+      setRouteProbeResults(res.results || {});
+      const entries = Object.values(res.results || {});
+      const missingCount = entries.filter((r) => r.state === 'not_found').length;
+      const errCount = entries.filter((r) => r.state === 'error').length;
+      const reachableCount = entries.filter((r) => r.state === 'reachable').length;
+      if (missingCount > 0 || errCount > 0) {
+        setProbeMessage({
+          kind: 'warning',
+          text: `Checked ${entries.length} paths: ${reachableCount} reachable, ${missingCount} returned 404 Not Found, ${errCount} error(s). Copy exact paths from hubbu.com.ng/developer-api for any missing or failing rows.`,
+        });
+      } else {
+        setProbeMessage({
+          kind: 'success',
+          text: `All ${reachableCount} checked path(s) responded on the provider host (no customer data or API key sent).`,
+        });
+      }
+    } catch (err) {
+      setProbeMessage({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to check mapped paths right now.',
+      });
+    } finally {
+      setProbingRoutes(false);
+    }
+  };
+
   const handleRefund = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -441,23 +585,32 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
   const handleExportCsv = async () => {
     try {
-      await downloadAuthenticatedFile('/api/admin/finance/export.csv', 'smartverify-financial-report.csv');
+      await downloadAuthenticatedFile('/api/admin/finance/export.csv', 'smartvarfy-financial-report.csv');
       setFeedback({ kind: 'success', text: 'Financial CSV report downloaded.' });
     } catch (err) {
       setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Export failed.' });
     }
   };
 
-  const navItems: Array<{ id: AdminTab; label: string; icon: React.ReactNode }> = [
-    { id: 'overview', label: 'Overview', icon: <BarChart3 className="w-4 h-4" /> },
-    { id: 'customers', label: 'Accounts & Balances', icon: <Users className="w-4 h-4" /> },
-    { id: 'verifications', label: 'Verifications', icon: <FileSearch className="w-4 h-4" /> },
-    { id: 'pricing', label: 'Services & Pricing', icon: <SlidersHorizontal className="w-4 h-4" /> },
-    { id: 'api', label: 'API Management', icon: <KeyRound className="w-4 h-4" /> },
-    { id: 'megadata4u', label: 'SmartVerify VTU', icon: <Activity className="w-4 h-4" /> },
-    { id: 'finance', label: 'Finance & Reports', icon: <Wallet className="w-4 h-4" /> },
-    { id: 'logs', label: 'Audit & API Logs', icon: <Activity className="w-4 h-4" /> },
+  const allNavItems: Array<{ id: AdminTab; label: string; permission: string; icon: React.ReactNode }> = [
+    { id: 'overview', label: 'Overview', permission: 'overview:read', icon: <BarChart3 className="w-4 h-4" /> },
+    { id: 'customers', label: 'Accounts & Balances', permission: 'customers:manage', icon: <Users className="w-4 h-4" /> },
+    { id: 'verifications', label: 'Verifications', permission: 'verifications:read', icon: <FileSearch className="w-4 h-4" /> },
+    { id: 'pricing', label: 'Services & Pricing', permission: 'pricing:manage', icon: <SlidersHorizontal className="w-4 h-4" /> },
+    { id: 'api', label: 'API Management', permission: 'api_config:manage', icon: <KeyRound className="w-4 h-4" /> },
+    { id: 'megadata4u', label: 'Virtual Purchases', permission: 'api_config:manage', icon: <Activity className="w-4 h-4" /> },
+    { id: 'optimizer', label: 'Site Optimizer', permission: 'api_config:manage', icon: <Gauge className="w-4 h-4" /> },
+    { id: 'finance', label: 'Finance & Reports', permission: 'finance:manage', icon: <Wallet className="w-4 h-4" /> },
+    { id: 'logs', label: 'Audit & API Logs', permission: 'audit:read', icon: <Activity className="w-4 h-4" /> },
+    { id: 'admins', label: 'Admins & Roles', permission: 'admins:manage', icon: <UserCog className="w-4 h-4" /> },
   ];
+  const navItems = allNavItems.filter((item) => hasPermission(item.permission));
+
+  useEffect(() => {
+    if (navItems.length > 0 && !navItems.some((n) => n.id === tab)) {
+      setTab(navItems[0].id);
+    }
+  }, [navItems, tab]);
 
   const Sidebar = (
     <div className="flex flex-col h-full bg-[#083D1F] text-white">
@@ -539,45 +692,106 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
               Admin · {navItems.find((n) => n.id === tab)?.label}
             </h1>
           </div>
-          <span className="text-xs font-mono text-slate-600 whitespace-nowrap">
-            Mode: {overview.providerEnvironment.toUpperCase()}
-          </span>
+          <div className="flex items-center gap-3 shrink-0">
+            <NotificationBellMenu
+              serverNotifications={adminNotifications}
+              onMarkServerRead={handleMarkAdminNotificationsRead}
+              onRefreshServer={loadAdminNotifications}
+              footerLabel="Manage Low-Balance Alerts"
+              onFooterClick={() => navigateTab('megadata4u')}
+            />
+            <span className="hidden sm:inline text-xs font-mono text-slate-600 whitespace-nowrap">
+              Mode: {overview.providerEnvironment.toUpperCase()}
+            </span>
+          </div>
         </header>
 
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
-          {feedback && (
-            <div className={`rounded-lg px-4 py-3 text-sm flex items-start justify-between gap-4 border ${feedback.kind === 'success' ? 'bg-emerald-50 border-emerald-200 text-emerald-900' : 'bg-red-50 border-red-200 text-red-900'}`}>
-              <span>{feedback.text}</span>
-              <button type="button" onClick={() => setFeedback(null)}><X className="w-4 h-4" /></button>
-            </div>
+
+          {tab === 'megadata4u' && hasPermission('api_config:manage') && <Megadata4uAdminPanel />}
+          {tab === 'optimizer' && hasPermission('api_config:manage') && <SiteOptimizerPanel />}
+          {tab === 'admins' && hasPermission('admins:manage') && (
+            <AdminTeamPanel
+              currentUserId={user.id}
+              currentUserPermissions={
+                user.admin?.roleName === 'Super Admin' && !adminPerms.includes('admins:manage')
+                  ? [...adminPerms, 'admins:manage']
+                  : adminPerms
+              }
+            />
           )}
 
-          {tab === 'megadata4u' && <Megadata4uAdminPanel />}
-
           {/* OVERVIEW */}
-          {tab === 'overview' && (
+          {tab === 'overview' && hasPermission('overview:read') && (
             <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="rounded-xl bg-[#083D1F] text-white p-5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="rounded-xl bg-[#083D1F] text-white p-4">
                   <p className="text-xs text-slate-400">Verification Revenue</p>
-                  <p className="mt-2 font-mono text-2xl font-semibold tabular-nums">{formatNaira(overview.revenueKobo)}</p>
-                  <p className="mt-2 text-xs text-slate-400">Verified checks settled</p>
+                  <p className="mt-1.5 font-mono text-2xl font-semibold tabular-nums">{formatNaira(overview.revenueKobo)}</p>
+                  <p className="mt-1 text-xs text-slate-400">Verified checks settled</p>
                 </div>
-                <div className="rounded-xl bg-white border border-slate-200 p-5">
+                <div className="rounded-xl bg-white border border-slate-200 p-4">
                   <p className="text-xs text-slate-500">Registered Customers</p>
-                  <p className="mt-2 font-mono text-2xl font-semibold text-[#083D1F] tabular-nums">{overview.totalCustomers}</p>
-                  <p className="mt-2 text-xs text-slate-500">{overview.activeCustomers} active · {overview.suspendedCustomers} suspended</p>
+                  <p className="mt-1.5 font-mono text-2xl font-semibold text-[#083D1F] tabular-nums">{overview.totalCustomers}</p>
+                  <p className="mt-1 text-xs text-slate-500">{overview.activeCustomers} active · {overview.suspendedCustomers} suspended</p>
                 </div>
-                <div className="rounded-xl bg-white border border-slate-200 p-5">
-                  <p className="text-xs text-slate-500">Total Verifications</p>
-                  <p className="mt-2 font-mono text-2xl font-semibold text-[#083D1F] tabular-nums">{overview.totalVerifications}</p>
-                  <p className="mt-2 text-xs text-slate-500">{overview.succeeded} passed · {overview.failed} failed</p>
-                </div>
-                <div className="rounded-xl bg-white border border-slate-200 p-5">
+                <div className="rounded-xl bg-white border border-slate-200 p-4">
                   <p className="text-xs text-slate-500">Verified Wallet Funding</p>
-                  <p className="mt-2 font-mono text-2xl font-semibold text-emerald-700 tabular-nums">{formatNaira(overview.totalFundedKobo)}</p>
-                  <p className="mt-2 text-xs text-slate-500">Liability: {formatNaira(overview.totalWalletLiabilityKobo)}</p>
+                  <p className="mt-1.5 font-mono text-2xl font-semibold text-emerald-700 tabular-nums">{formatNaira(overview.totalFundedKobo)}</p>
+                  <p className="mt-1 text-xs text-slate-500">Liability: {formatNaira(overview.totalWalletLiabilityKobo)}</p>
                 </div>
+              </div>
+
+              {/* Clickable Verification Status Cards */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerStatus('all');
+                    navigateTab('verifications');
+                  }}
+                  className="rounded-xl bg-white border border-slate-200 hover:border-[#0D5C2F] hover:shadow-sm p-4 text-left transition-all"
+                >
+                  <p className="text-xs font-medium text-slate-500">Total Verifications</p>
+                  <p className="mt-1.5 font-mono text-2xl font-semibold text-[#083D1F] tabular-nums">{overview.totalVerifications}</p>
+                  <p className="mt-1 text-[11px] font-semibold text-[#0D5C2F]">View all →</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerStatus('pending');
+                    navigateTab('verifications');
+                  }}
+                  className="rounded-xl bg-white border border-slate-200 hover:border-amber-500 hover:shadow-sm p-4 text-left transition-all"
+                >
+                  <p className="text-xs font-medium text-slate-500">Pending Verifications</p>
+                  <p className="mt-1.5 font-mono text-2xl font-semibold text-amber-700 tabular-nums">{overview.pending}</p>
+                  <p className="mt-1 text-[11px] font-semibold text-amber-700">Review &amp; approve →</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerStatus('succeeded');
+                    navigateTab('verifications');
+                  }}
+                  className="rounded-xl bg-white border border-slate-200 hover:border-emerald-600 hover:shadow-sm p-4 text-left transition-all"
+                >
+                  <p className="text-xs font-medium text-slate-500">Successful Verifications</p>
+                  <p className="mt-1.5 font-mono text-2xl font-semibold text-emerald-700 tabular-nums">{overview.succeeded}</p>
+                  <p className="mt-1 text-[11px] font-semibold text-emerald-700">View passed →</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerStatus('failed');
+                    navigateTab('verifications');
+                  }}
+                  className="rounded-xl bg-white border border-slate-200 hover:border-red-400 hover:shadow-sm p-4 text-left transition-all"
+                >
+                  <p className="text-xs font-medium text-slate-500">Failed Verifications</p>
+                  <p className="mt-1.5 font-mono text-2xl font-semibold text-red-700 tabular-nums">{overview.failed}</p>
+                  <p className="mt-1 text-[11px] font-semibold text-red-700">View failed →</p>
+                </button>
               </div>
 
               <div className="rounded-xl bg-white border border-slate-200 p-6">
@@ -696,6 +910,95 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   </tbody>
                 </table>
               </div>
+
+              {/* Send Admin Message to Customer Notification Bell */}
+              <form onSubmit={handleSendAdminMessage} className="rounded-xl bg-white border border-slate-200 p-5 space-y-3.5">
+                <div>
+                  <h3 className="font-display text-sm font-bold text-[#083D1F]">Send Message to Customer Bell</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Messages sent here appear directly inside customers&apos; Notification Bell alongside deposit notifications.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="space-y-1 text-xs">
+                    <span className="font-semibold text-slate-700">Recipient</span>
+                    <select
+                      value={adminMsgForm.target}
+                      onChange={(e) => setAdminMsgForm((p) => ({ ...p, target: e.target.value as 'all' | 'single' }))}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    >
+                      <option value="all">All Customers</option>
+                      <option value="single">Single Customer</option>
+                    </select>
+                  </label>
+                  {adminMsgForm.target === 'single' ? (
+                    <label className="space-y-1 text-xs">
+                      <span className="font-semibold text-slate-700">Select Customer</span>
+                      <select
+                        required
+                        value={adminMsgForm.userId}
+                        onChange={(e) => setAdminMsgForm((p) => ({ ...p, userId: e.target.value }))}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      >
+                        <option value="">Choose account…</option>
+                        {customers.filter((c) => c.accountRole === 'customer').map((c) => (
+                          <option key={c.id} value={String(c.id)}>
+                            {c.fullName} ({c.email})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : (
+                    <label className="space-y-1 text-xs">
+                      <span className="font-semibold text-slate-700">Notice Style</span>
+                      <select
+                        value={adminMsgForm.type}
+                        onChange={(e) => setAdminMsgForm((p) => ({ ...p, type: e.target.value as 'info' | 'success' | 'warning' }))}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      >
+                        <option value="info">Announcement (Info)</option>
+                        <option value="success">Good News (Success)</option>
+                        <option value="warning">Important (Warning)</option>
+                      </select>
+                    </label>
+                  )}
+                  <label className="space-y-1 text-xs">
+                    <span className="font-semibold text-slate-700">Title</span>
+                    <input
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={100}
+                      placeholder="e.g. Weekend Maintenance Notice"
+                      value={adminMsgForm.title}
+                      onChange={(e) => setAdminMsgForm((p) => ({ ...p, title: e.target.value }))}
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    />
+                  </label>
+                </div>
+                <label className="block space-y-1 text-xs">
+                  <span className="font-semibold text-slate-700">Message</span>
+                  <textarea
+                    required
+                    minLength={4}
+                    maxLength={600}
+                    rows={2}
+                    placeholder="Write the message customers should see when they open their notification bell…"
+                    value={adminMsgForm.message}
+                    onChange={(e) => setAdminMsgForm((p) => ({ ...p, message: e.target.value }))}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                  />
+                </label>
+                <div>
+                  <button
+                    type="submit"
+                    disabled={sendingAdminMsg}
+                    className="rounded-lg bg-[#0D5C2F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#083D1F] disabled:opacity-60"
+                  >
+                    {sendingAdminMsg ? 'Sending…' : 'Send Message'}
+                  </button>
+                </div>
+              </form>
 
               {editingBalanceTarget && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
@@ -851,7 +1154,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                 </select>
                 <select value={verStatus} onChange={(e) => setVerStatus(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
                   <option value="all">All Statuses</option>
-                  <option value="succeeded">Verified</option>
+                  <option value="pending">Pending / Needs Review</option>
+                  <option value="succeeded">Verified / Succeeded</option>
                   <option value="failed">Failed</option>
                   <option value="needs_reconciliation">Needs Status Check</option>
                 </select>
@@ -870,22 +1174,48 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                       <th className="py-3 px-4">Provider Status</th>
                       <th className="py-3 px-4">Status</th>
                       <th className="py-3 px-4 text-right">Fee</th>
+                      <th className="py-3 px-4 text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {verifications.length === 0 ? (
-                      <tr><td colSpan={7} className="py-8 text-center text-slate-500">No matching verification requests.</td></tr>
-                    ) : verifications.map((v) => (
-                      <tr key={v.reference} className="hover:bg-slate-50">
-                        <td className="py-3 px-4 font-mono whitespace-nowrap">{v.reference}</td>
-                        <td className="py-3 px-4">{v.customerEmail}</td>
-                        <td className="py-3 px-4 font-medium text-slate-900">{v.serviceName}</td>
-                        <td className="py-3 px-4 font-mono tabular-nums">{v.maskedIdentifier}</td>
-                        <td className="py-3 px-4 font-mono text-slate-600">{v.providerStatus || '—'}</td>
-                        <td className="py-3 px-4"><StatusText status={v.status} /></td>
-                        <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums">{formatNaira(v.amountChargedKobo)}</td>
-                      </tr>
-                    ))}
+                      <tr><td colSpan={8} className="py-8 text-center text-slate-500">No matching verification requests.</td></tr>
+                    ) : verifications.map((v) => {
+                      const isPending = v.status === 'pending' || v.status === 'processing' || v.status === 'needs_reconciliation';
+                      return (
+                        <tr key={v.reference} className="hover:bg-slate-50">
+                          <td className="py-3 px-4 font-mono whitespace-nowrap">{v.reference}</td>
+                          <td className="py-3 px-4">{v.customerEmail}</td>
+                          <td className="py-3 px-4 font-medium text-slate-900">{v.serviceName}</td>
+                          <td className="py-3 px-4 font-mono tabular-nums">{v.maskedIdentifier}</td>
+                          <td className="py-3 px-4 font-mono text-slate-600">{v.providerStatus || '—'}</td>
+                          <td className="py-3 px-4"><StatusText status={v.status} /></td>
+                          <td className="py-3 px-4 text-right font-mono font-semibold tabular-nums">{formatNaira(v.amountChargedKobo)}</td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            {isPending ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleResolveVerification(v.reference, 'approve')}
+                                  className="rounded-md bg-[#0D5C2F] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#083D1F]"
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleResolveVerification(v.reference, 'fail')}
+                                  className="rounded-md border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                                >
+                                  Fail
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">Settled</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -905,6 +1235,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
           {tab === 'api' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               <form onSubmit={handleSaveApiConfig} className="lg:col-span-8 space-y-6">
+                {apiConfig && apiConfig.configuredEnvironment !== 'mock' && !apiConfig.hasApiKey && (
+                  <div className="rounded-xl bg-amber-50 border border-amber-300 p-4 text-xs text-amber-950 space-y-1">
+                    <p className="font-bold text-amber-950">Hubbu API Key Missing in {apiConfig.configuredEnvironment.toUpperCase()} Mode</p>
+                    <p>
+                      No active Hubbu API key is currently stored in the database or server environment, so live submissions will not reach Hubbu until you paste and save your key below.
+                    </p>
+                  </div>
+                )}
+
                 {apiConfig && (apiConfig.paystackKeyNeedsResave || apiConfig.apiKeyNeedsResave || apiConfig.encryptionKeyConfigured === false) && (
                   <div className="rounded-xl bg-red-50 border border-red-200 p-4 text-xs text-red-900 space-y-1.5">
                     <p className="font-bold text-red-950">Action Required: Keep API &amp; Paystack Keys Permanent Across Restarts</p>
@@ -994,69 +1333,133 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   </div>
 
                   <div className="pt-3 border-t border-slate-200 space-y-3">
-                    <div>
-                      <h3 className="font-display text-sm font-semibold text-[#083D1F]">Hubbu Service Routing Paths</h3>
-                      <p className="mt-0.5 text-xs text-slate-600">
-                        Enter the exact relative path for each service from your logged-in Hubbu Developer API dashboard so requests route immediately to the right endpoint.
-                      </p>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="max-w-xl">
+                        <h3 className="font-display text-sm font-semibold text-[#083D1F]">Hubbu Service Routing Paths</h3>
+                        <p className="mt-0.5 text-xs text-slate-600">
+                          Confirmed live on <span className="font-mono">hubbu.com.ng/api/v1</span>: <span className="font-mono">/balance</span>, <span className="font-mono">/nin/verify</span>, and <span className="font-mono">/bvn/verify</span>. Copy exact paths for Personalization, IPE Clearance, NIN Validation, Modifications, BVN Retrieve/Match, and CAC from your logged-in <span className="font-mono">hubbu.com.ng/developer-api</span> dashboard.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={probingRoutes}
+                        onClick={() => void handleProbeRoutes()}
+                        className="px-3.5 py-2 rounded-lg border border-[#0D5C2F] text-xs font-semibold text-[#0D5C2F] hover:bg-[#EEF6F1] disabled:opacity-60 whitespace-nowrap"
+                      >
+                        {probingRoutes ? 'Checking Paths…' : 'Check Mapped Paths'}
+                      </button>
                     </div>
-                    <div className="space-y-2">
+                    {probeMessage && (
+                      <div
+                        className={`rounded-lg border px-3 py-2 text-xs ${
+                          probeMessage.kind === 'success'
+                            ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                            : probeMessage.kind === 'warning'
+                              ? 'bg-amber-50 border-amber-200 text-amber-950'
+                              : 'bg-red-50 border-red-200 text-red-900'
+                        }`}
+                      >
+                        {probeMessage.text}
+                      </div>
+                    )}
+                    <div className="space-y-2.5">
                       {MAPPABLE_OPERATIONS.map((op) => {
                         const current = apiForm.endpointMappings[op.key] || { path: '', method: 'POST' as const };
                         const isMapped = Boolean(current.path?.trim().startsWith('/'));
+                        const probe = routeProbeResults[op.key];
                         return (
-                          <div key={op.key} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                            <div className="sm:col-span-4 min-w-0">
-                              <p className="text-xs font-medium text-slate-900 truncate flex items-center gap-1.5">
-                                <span className={`inline-block h-2 w-2 rounded-full shrink-0 ${isMapped ? 'bg-emerald-600' : 'bg-amber-400'}`} />
-                                <span className="truncate">{op.label}</span>
-                              </p>
-                              <p className="font-mono text-[11px] text-slate-500 pl-3.5">{op.key}{!isMapped ? ' · unmapped' : ''}</p>
-                            </div>
-                            <div className="sm:col-span-2">
-                              <select
-                                aria-label={`${op.label} HTTP method`}
-                                value={current.method || 'POST'}
-                                onChange={(e) =>
-                                  setApiForm((p) => ({
-                                    ...p,
-                                    endpointMappings: {
-                                      ...p.endpointMappings,
-                                      [op.key]: {
-                                        ...current,
-                                        method: e.target.value === 'GET' ? 'GET' : 'POST',
+                          <div key={op.key} className="space-y-1">
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                              <div className="sm:col-span-4 min-w-0">
+                                <p className="text-xs font-medium text-slate-900 truncate flex items-center gap-1.5">
+                                  <span
+                                    className={`inline-block h-2 w-2 rounded-full shrink-0 ${
+                                      probe?.state === 'not_found' || probe?.state === 'error'
+                                        ? 'bg-red-500'
+                                        : probe?.state === 'reachable' || isMapped
+                                          ? 'bg-emerald-600'
+                                          : 'bg-amber-400'
+                                    }`}
+                                  />
+                                  <span className="truncate">{op.label}</span>
+                                </p>
+                                <p className="font-mono text-[11px] text-slate-500 pl-3.5 flex flex-wrap items-center gap-1.5">
+                                  <span>{op.key}</span>
+                                  {probe ? (
+                                    <span
+                                      className={`font-sans font-semibold text-[10px] ${
+                                        probe.state === 'reachable'
+                                          ? 'text-emerald-700'
+                                          : probe.state === 'not_found'
+                                            ? 'text-red-700'
+                                            : 'text-amber-700'
+                                      }`}
+                                    >
+                                      · {probe.state === 'reachable' ? 'Reachable' : probe.state === 'not_found' ? '404 Not Found' : 'Error'}
+                                    </span>
+                                  ) : !isMapped ? (
+                                    <span>· unmapped</span>
+                                  ) : null}
+                                </p>
+                              </div>
+                              <div className="sm:col-span-2">
+                                <select
+                                  aria-label={`${op.label} HTTP method`}
+                                  value={current.method || 'POST'}
+                                  onChange={(e) =>
+                                    setApiForm((p) => ({
+                                      ...p,
+                                      endpointMappings: {
+                                        ...p.endpointMappings,
+                                        [op.key]: {
+                                          ...current,
+                                          method: e.target.value === 'GET' ? 'GET' : 'POST',
+                                        },
                                       },
-                                    },
-                                  }))
-                                }
-                                className="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono text-xs bg-white"
+                                    }))
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono text-xs bg-white"
+                                >
+                                  <option value="POST">POST</option>
+                                  <option value="GET">GET</option>
+                                </select>
+                              </div>
+                              <div className="sm:col-span-6">
+                                <input
+                                  type="text"
+                                  aria-label={`${op.label} endpoint path`}
+                                  placeholder={op.hint}
+                                  value={current.path || ''}
+                                  onChange={(e) =>
+                                    setApiForm((p) => ({
+                                      ...p,
+                                      endpointMappings: {
+                                        ...p.endpointMappings,
+                                        [op.key]: {
+                                          ...current,
+                                          method: current.method || 'POST',
+                                          path: e.target.value,
+                                        },
+                                      },
+                                    }))
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs"
+                                />
+                              </div>
+                            </div>
+                            {probe && (
+                              <p
+                                className={`text-[11px] pl-3.5 ${
+                                  probe.state === 'reachable'
+                                    ? 'text-emerald-700'
+                                    : probe.state === 'not_found'
+                                      ? 'text-red-700'
+                                      : 'text-amber-700'
+                                }`}
                               >
-                                <option value="POST">POST</option>
-                                <option value="GET">GET</option>
-                              </select>
-                            </div>
-                            <div className="sm:col-span-6">
-                              <input
-                                type="text"
-                                aria-label={`${op.label} endpoint path`}
-                                placeholder={op.hint}
-                                value={current.path || ''}
-                                onChange={(e) =>
-                                  setApiForm((p) => ({
-                                    ...p,
-                                    endpointMappings: {
-                                      ...p.endpointMappings,
-                                      [op.key]: {
-                                        ...current,
-                                        method: current.method || 'POST',
-                                        path: e.target.value,
-                                      },
-                                    },
-                                  }))
-                                }
-                                className="w-full rounded-lg border border-slate-300 px-3 py-1.5 font-mono text-xs"
-                              />
-                            </div>
+                                {probe.note}
+                              </p>
+                            )}
                           </div>
                         );
                       })}

@@ -1,4 +1,4 @@
-# SmartVerify — API Integration Guide
+# SmartVarfy — API Integration Guide
 
 All identity verification calls route through **one centralized backend module**:
 
