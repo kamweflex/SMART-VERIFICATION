@@ -569,9 +569,13 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
     });
   } catch (error) {
     await releaseProviderFunding(orderReference);
-    const pgCode = typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code?: unknown }).code)
-      : '';
+    const errorDetails = typeof error === 'object' && error !== null
+      ? error as { code?: unknown; cause?: unknown }
+      : {};
+    const nestedError = typeof errorDetails.cause === 'object' && errorDetails.cause !== null
+      ? errorDetails.cause as { code?: unknown }
+      : {};
+    const pgCode = String(errorDetails.code ?? nestedError.code ?? '');
     if (pgCode === '23505') {
       const [duplicate] = await db
         .select({
