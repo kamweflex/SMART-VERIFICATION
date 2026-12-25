@@ -57,7 +57,7 @@ export const AdminFundingAccountPanel: React.FC = () => {
     }
     const confirmed = window.confirm(
       entryType === 'credit'
-        ? 'Confirm that this deposit has already cleared into the selected provider's actual wallet. This records it; it does not collect money.'
+        ? "Confirm that this deposit has already cleared into the selected provider's actual wallet. This records it; it does not collect money."
         : 'Confirm that this payment has already been completed successfully at the selected provider. This records it; it does not send money.',
     );
     if (!confirmed) return;
