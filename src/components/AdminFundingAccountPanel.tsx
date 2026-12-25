@@ -17,6 +17,7 @@ type Summary = {
   account: { total_credits_kobo: number | string; total_debits_kobo: number | string; balance_kobo: number | string };
   providerAccounts: Array<{ provider: 'hubbu' | 'megadata4u'; balance_kobo: number | string; total_credits_kobo: number | string; total_debits_kobo: number | string }>;
   entries: FundingEntry[];
+  reservations: Array<{ provider: 'hubbu' | 'megadata4u'; purchase_reference: string; amount_kobo: number | string; status: 'reserved'; note: string; created_at: string; updated_at: string }>;
   notice: string;
 };
 
@@ -129,6 +130,28 @@ export const AdminFundingAccountPanel: React.FC = () => {
       <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
         <strong>Important:</strong> each provider has its own accounting balance. These are manually recorded balances, not live provider API balances and not proof of money held by SmartVarfy. Only record a deposit after it clears into the selected provider wallet, and a payment after it is confirmed. This screen does not move money or top up providers.
       </div>
+
+      <section className="rounded-xl border border-amber-200 bg-white overflow-hidden">
+        <div className="flex items-center justify-between gap-3 border-b border-amber-100 p-4">
+          <div>
+            <h3 className="font-semibold text-slate-900">Purchases awaiting provider resolution</h3>
+            <p className="mt-1 text-xs text-slate-500">Reserved funds remain unavailable until a provider outcome is confirmed.</p>
+          </div>
+          <span className="rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900">{summary?.reservations?.length ?? 0} active</span>
+        </div>
+        <div className="divide-y divide-slate-100">
+          {(summary?.reservations || []).map((reservation) => (
+            <div key={reservation.purchase_reference} className="grid grid-cols-1 gap-1 p-4 sm:grid-cols-[1fr_auto] sm:items-center sm:gap-4">
+              <div className="min-w-0">
+                <p className="font-medium text-slate-800">{reservation.provider === 'hubbu' ? 'Hubbu' : 'MEGADATA4U'} · {reservation.purchase_reference}</p>
+                <p className="mt-1 text-xs text-slate-500">{reservation.note} · {formatDateTime(reservation.created_at)}</p>
+              </div>
+              <p className="font-mono font-semibold text-amber-800">{formatNaira(Number(reservation.amount_kobo))}</p>
+            </div>
+          ))}
+          {(!summary?.reservations?.length) && <p className="p-5 text-sm text-slate-500">{loading ? 'Checking pending reservations…' : 'No unresolved provider purchases.'}</p>}
+        </div>
+      </section>
 
       <form onSubmit={submit} className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-4">
         <div>
