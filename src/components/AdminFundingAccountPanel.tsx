@@ -1,0 +1,184 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { ArrowDownToLine, ArrowUpFromLine, RefreshCw, Wallet } from 'lucide-react';
+import { apiRequest, formatNaira, formatDateTime } from '../lib/api.ts';
+import { showToast } from '../lib/buttonActivity.ts';
+
+type FundingEntry = {
+  id: number;
+  provider: 'hubbu' | 'megadata4u' | null;
+  entry_type: 'credit' | 'debit';
+  amount_kobo: number | string;
+  reference: string;
+  external_reference: string;
+  note: string;
+  created_at: string;
+};
+type Summary = {
+  account: { total_credits_kobo: number | string; total_debits_kobo: number | string; balance_kobo: number | string };
+  providerSpending: Array<{ provider: string; total_debits_kobo: number | string }>;
+  entries: FundingEntry[];
+  notice: string;
+};
+
+export const AdminFundingAccountPanel: React.FC = () => {
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [entryType, setEntryType] = useState<'credit' | 'debit'>('credit');
+  const [provider, setProvider] = useState<'hubbu' | 'megadata4u'>('megadata4u');
+  const [amountNaira, setAmountNaira] = useState('');
+  const [externalReference, setExternalReference] = useState('');
+  const [note, setNote] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await apiRequest<Summary>('/api/admin/provider-funding/summary');
+      setSummary(data);
+    } catch (err) {
+      showToast({ kind: 'error', text: err instanceof Error ? err.message : 'Unable to load admin funding account.' });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const amount = Number(amountNaira);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      showToast({ kind: 'error', text: 'Enter a valid amount in Naira.' });
+      return;
+    }
+    if (externalReference.trim().length < 4 || note.trim().length < 4) {
+      showToast({ kind: 'error', text: 'Enter the real bank/provider reference and a clear note.' });
+      return;
+    }
+    const confirmed = window.confirm(
+      entryType === 'credit'
+        ? 'Confirm that this deposit has already cleared into your actual receiving account. This records it; it does not collect money.'
+        : 'Confirm that this payment has already been completed successfully at the selected provider. This records it; it does not send money.',
+    );
+    if (!confirmed) return;
+    setSaving(true);
+    try {
+      await apiRequest('/api/admin/provider-funding/entries', {
+        method: 'POST',
+        body: JSON.stringify({
+          entryType,
+          ...(entryType === 'debit' ? { provider } : {}),
+          amountNaira: amount,
+          externalReference: externalReference.trim(),
+          note: note.trim(),
+        }),
+      });
+      setAmountNaira('');
+      setExternalReference('');
+      setNote('');
+      showToast({ kind: 'success', text: 'Funding account ledger updated.' });
+      await load();
+    } catch (err) {
+      showToast({ kind: 'error', text: err instanceof Error ? err.message : 'Could not record the ledger entry.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const balance = Number(summary?.account?.balance_kobo ?? 0);
+  const credits = Number(summary?.account?.total_credits_kobo ?? 0);
+  const debits = Number(summary?.account?.total_debits_kobo ?? 0);
+
+  return (
+    <div className="space-y-6">
+      <div className="rounded-2xl bg-[#083D1F] text-white p-5 sm:p-7">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p className="text-sm text-emerald-200">Separate admin account</p>
+            <h2 className="mt-2 text-3xl sm:text-4xl font-bold font-mono tabular-nums">{formatNaira(balance)}</h2>
+            <p className="mt-2 text-sm text-emerald-100/80">Available ledger balance · separate from all customer wallets</p>
+          </div>
+          <div className="rounded-xl bg-white/10 p-3"><Wallet className="w-6 h-6" /></div>
+        </div>
+        <button type="button" onClick={() => void load()} disabled={loading} className="mt-5 inline-flex items-center gap-2 rounded-lg border border-white/20 px-3 py-2 text-sm hover:bg-white/10 disabled:opacity-50">
+          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh balance
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <div className="flex items-center gap-2 text-sm text-slate-500"><ArrowDownToLine className="w-4 h-4 text-emerald-700" /> Confirmed deposits recorded</div>
+          <p className="mt-2 text-xl font-semibold font-mono text-emerald-800">{formatNaira(credits)}</p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4">
+          <div className="flex items-center gap-2 text-sm text-slate-500"><ArrowUpFromLine className="w-4 h-4 text-orange-600" /> Confirmed provider payments recorded</div>
+          <p className="mt-2 text-xl font-semibold font-mono text-slate-800">{formatNaira(debits)}</p>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+        <strong>Important:</strong> this balance is an accounting ledger, not proof of money held by SmartVarfy and not the live balance at Hubbu or MEGADATA4U. Only record deposits after they clear and provider payments after they are confirmed. This screen does not move money or automatically top up providers.
+      </div>
+
+      <form onSubmit={submit} className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-4">
+        <div>
+          <h3 className="font-semibold text-slate-900">Record a confirmed movement</h3>
+          <p className="mt-1 text-sm text-slate-500">Deposits increase this central account. Provider payments reduce it.</p>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <label className="block text-sm font-medium text-slate-700">Movement
+            <select value={entryType} onChange={(e) => setEntryType(e.target.value as 'credit' | 'debit')} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5">
+              <option value="credit">Record confirmed deposit</option>
+              <option value="debit">Record confirmed provider payment</option>
+            </select>
+          </label>
+          {entryType === 'debit' && <label className="block text-sm font-medium text-slate-700">Provider paid
+            <select value={provider} onChange={(e) => setProvider(e.target.value as 'hubbu' | 'megadata4u')} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5">
+              <option value="hubbu">Hubbu</option>
+              <option value="megadata4u">MEGADATA4U</option>
+            </select>
+          </label>}
+          <label className="block text-sm font-medium text-slate-700">Amount (NGN)
+            <input type="number" min="1" max="20000000" step="0.01" required value={amountNaira} onChange={(e) => setAmountNaira(e.target.value)} placeholder="e.g. 25000" className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5" />
+          </label>
+          <label className="block text-sm font-medium text-slate-700">Bank/provider receipt reference
+            <input required minLength={4} maxLength={160} value={externalReference} onChange={(e) => setExternalReference(e.target.value)} placeholder="Actual transaction reference" className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5" />
+          </label>
+        </div>
+        <label className="block text-sm font-medium text-slate-700">Note
+          <input required minLength={4} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What this confirmed movement was for" className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5" />
+        </label>
+        <button type="submit" disabled={saving} className="inline-flex items-center justify-center rounded-lg bg-[#0D5C2F] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#083D1F] disabled:opacity-50">
+          {saving ? 'Saving…' : 'Record confirmed movement'}
+        </button>
+      </form>
+
+      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="flex items-center justify-between border-b border-slate-200 p-4">
+          <h3 className="font-semibold text-slate-900">Recent account activity</h3>
+          <span className="text-xs text-slate-500">Latest 100</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="min-w-full text-sm">
+            <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+              <tr><th className="px-4 py-3">Date</th><th className="px-4 py-3">Type</th><th className="px-4 py-3">Provider</th><th className="px-4 py-3">Amount</th><th className="px-4 py-3">External reference</th><th className="px-4 py-3">Note</th></tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(summary?.entries || []).map((entry) => (
+                <tr key={entry.id} className="align-top">
+                  <td className="px-4 py-3 whitespace-nowrap text-slate-600">{formatDateTime(entry.created_at)}</td>
+                  <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 text-xs font-semibold ${entry.entry_type === 'credit' ? 'bg-emerald-100 text-emerald-800' : 'bg-orange-100 text-orange-800'}`}>{entry.entry_type === 'credit' ? 'Deposit' : 'Provider payment'}</span></td>
+                  <td className="px-4 py-3 text-slate-600">{entry.provider || 'Admin account'}</td>
+                  <td className="px-4 py-3 whitespace-nowrap font-mono font-semibold">{entry.entry_type === 'credit' ? '+' : '−'}{formatNaira(Number(entry.amount_kobo))}</td>
+                  <td className="px-4 py-3 text-slate-600 break-all">{entry.external_reference}</td>
+                  <td className="px-4 py-3 text-slate-600 min-w-48">{entry.note}</td>
+                </tr>
+              ))}
+              {(!summary?.entries?.length) && <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-500">{loading ? 'Loading account activity…' : 'No funding activity recorded yet.'}</td></tr>}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};
