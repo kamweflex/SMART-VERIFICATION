@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { desc } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { apiConfigurations } from '../db/schema.ts';
-import { decryptSecret, safeTimingEqual } from './crypto.ts';
+import { decryptSecret, isPersistentEncryptionKeyConfigured, safeTimingEqual } from './crypto.ts';
 
 export type PaymentGatewayProvider = 'paystack' | 'sandbox';
 
@@ -28,7 +28,7 @@ export async function getPaystackConfig(): Promise<ResolvedPaystackConfig> {
     process.env['PAYMENT_WEBHOOK_SECRET']?.trim() ||
     '';
   const envWebhookSecret = /^https?:\/\//i.test(rawEnvWebhookSecret) ? '' : rawEnvWebhookSecret;
-  const encryptionKeyConfigured = (process.env['ENCRYPTION_KEY']?.trim().length || 0) >= 32;
+  const encryptionKeyConfigured = isPersistentEncryptionKeyConfigured();
 
   let dbSecret: string | null = null;
   let dbLast4: string | null = null;

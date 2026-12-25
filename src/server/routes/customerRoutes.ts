@@ -17,7 +17,7 @@ import {
 import { ensureSystemSeeded } from '../../db/seed.ts';
 import { requireAuth, type AuthRequest } from '../auth.ts';
 import { createNotification, writeApiRequestLog, writeAuditLog } from '../audit.ts';
-import { decryptSecret, encryptSecret, generateReference, hmacIdentifier, maskIdentifier, verifyPassword } from '../crypto.ts';
+import { decryptSecret, encryptSecret, generateReference, hmacIdentifier, isPersistentEncryptionKeyConfigured, maskIdentifier, verifyPassword } from '../crypto.ts';
 import {
   getPaystackConfig,
   initializePaystackTransaction,
@@ -832,7 +832,7 @@ async function resolveAuthorizedDataForRow(params: {
           }
 
           // Self-heal the encrypted verification_results row if a permanent ENCRYPTION_KEY is configured
-          const permanentEncKey = (process.env['ENCRYPTION_KEY']?.trim().length || 0) >= 32;
+          const permanentEncKey = isPersistentEncryptionKeyConfigured();
           if (permanentEncKey && !hasPdfAlready && Boolean(decodeBase64Pdf(merged['pdfBase64'] || merged['slipBase64']))) {
             await db
               .update(verificationResults)

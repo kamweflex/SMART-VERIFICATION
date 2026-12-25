@@ -1249,15 +1249,15 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     <p className="font-bold text-red-950">Action Required: Keep API &amp; Paystack Keys Permanent Across Restarts</p>
                     {apiConfig.encryptionKeyConfigured === false && (
                       <p>
-                        <span className="font-mono font-semibold">ENCRYPTION_KEY</span> is not set in <strong>Settings → Secrets</strong>. Without it, encrypted Hubbu and Paystack keys saved here reset every time the server restarts (which stops Paystack deposits from crediting automatically).
+                        <span className="font-mono font-semibold">ENCRYPTION_KEY</span> is missing on your <strong>backend server</strong> (set it in <strong>Google AI Studio / Cloud Run → Settings → Secrets</strong>, or your Express host&apos;s environment variables — not in Cloudflare frontend assets or GitHub). Without it, encrypted Hubbu and Paystack keys saved here reset on every server restart.
                       </p>
                     )}
                     {(apiConfig.paystackKeyNeedsResave || apiConfig.apiKeyNeedsResave) && (
                       <p>
-                        After setting a permanent <span className="font-mono font-semibold">ENCRYPTION_KEY</span> (32+ random characters) in Secrets, re-paste{' '}
+                        After setting a permanent 64-character hex <span className="font-mono font-semibold">ENCRYPTION_KEY</span> on the backend and restarting, re-paste{' '}
                         {apiConfig.paystackKeyNeedsResave ? <strong>your Paystack Secret Key</strong> : null}
                         {apiConfig.paystackKeyNeedsResave && apiConfig.apiKeyNeedsResave ? ' and ' : null}
-                        {apiConfig.apiKeyNeedsResave ? <strong>your Hubbu API Key</strong> : null} below and click Save (or add <span className="font-mono font-semibold">PAYSTACK_SECRET_KEY</span> / <span className="font-mono font-semibold">API_SECRET_KEY</span> in Secrets).
+                        {apiConfig.apiKeyNeedsResave ? <strong>your Hubbu API Key</strong> : null} below and click Save (or set <span className="font-mono font-semibold">PAYSTACK_SECRET_KEY</span> / <span className="font-mono font-semibold">API_SECRET_KEY</span> in backend Secrets).
                       </p>
                     )}
                   </div>

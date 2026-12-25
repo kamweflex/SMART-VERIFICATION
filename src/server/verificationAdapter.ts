@@ -2,7 +2,7 @@ import net from 'net';
 import { desc } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import { apiConfigurations } from '../db/schema.ts';
-import { decryptSecret, maskIdentifier } from './crypto.ts';
+import { decryptSecret, isPersistentEncryptionKeyConfigured, maskIdentifier } from './crypto.ts';
 import { redactValue } from './redact.ts';
 import { stripReservedMappingKeys } from './virtualPricing.ts';
 
@@ -151,7 +151,7 @@ export async function getActiveProviderConfig(): Promise<ResolvedProviderConfig>
 
   const [dbRow] = await db.select().from(apiConfigurations).orderBy(desc(apiConfigurations.id)).limit(1);
 
-  const encryptionKeyConfigured = (process.env['ENCRYPTION_KEY']?.trim().length || 0) >= 32;
+  const encryptionKeyConfigured = isPersistentEncryptionKeyConfigured();
 
   if (!dbRow) {
     const requestedEnv: ProviderEnvironment =

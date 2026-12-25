@@ -448,40 +448,70 @@ export function hadRecentSuccessToast(windowMs = 600): boolean {
   return Date.now() - lastSuccessToastAt < windowMs;
 }
 
-export function beginButtonActivity(options: { isMutation: boolean; fallbackSuccessText?: string }) {
-  const btn = pickFocusedButton(1200);
-  const startedAt = Date.now();
+function isNonActionButton(btn: HTMLButtonElement): boolean {
+  if (btn.dataset.noSpinner === 'true') return true;
+  if (btn.closest('header, nav, aside, [role="tablist"], [role="menu"]')) return true;
+  const role = btn.getAttribute('role');
+  if (role === 'tab' || role === 'switch' || role === 'menuitem' || role === 'option') return true;
+  if (btn.getAttribute('aria-haspopup') || btn.getAttribute('aria-expanded') !== null) return true;
+  // Skip card-style buttons containing multi-block layouts
+  if (btn.querySelector('p, h1, h2, h3, h4')) return true;
+  const label = `${btn.textContent || ''} ${btn.getAttribute('aria-label') || ''}`.trim().toLowerCase();
+  if (!label) return true;
+  if (/^(close|cancel|back|dismiss|menu|open|hide|show|copy|clear|filter|next|previous|prev|return)\b/.test(label)) {
+    return true;
+  }
+  return false;
+}
 
-  if (btn) {
+function buttonAlreadyShowsLoading(btn: HTMLButtonElement): boolean {
+  if (btn.disabled) return true;
+  if (btn.querySelector('.animate-spin')) return true;
+  const text = (btn.textContent || '').trim().toLowerCase();
+  return /please wait|loading|verifying|saving|submitting|processing|sending|checking|updating|creating|deleting/.test(text);
+}
+
+function shouldShowButtonSpinner(btn: HTMLButtonElement, isMutation: boolean): boolean {
+  if (!isMutation) return false;
+  if (btn.dataset.spinner === 'true') return !buttonAlreadyShowsLoading(btn);
+  if (isNonActionButton(btn)) return false;
+  if (buttonAlreadyShowsLoading(btn)) return false;
+  // Always allow real form submit buttons; allow other action buttons only right after a click
+  if (btn.type === 'submit') return true;
+  return Date.now() - lastInteractedAt <= 450;
+}
+
+export function beginButtonActivity(options: { isMutation: boolean; fallbackSuccessText?: string }) {
+  const btn = pickFocusedButton(options.isMutation ? 900 : 450);
+  const startedAt = Date.now();
+  const applySpinner = Boolean(btn && shouldShowButtonSpinner(btn, options.isMutation));
+
+  if (btn && options.isMutation) {
     // Clear any stale notice before starting a new action on this button
-    if (options.isMutation) {
-      clearActiveInlineNotice();
-    }
+    clearActiveInlineNotice();
+  }
+
+  if (btn && applySpinner) {
     const prevCount = activeCounts.get(btn) ?? 0;
     activeCounts.set(btn, prevCount + 1);
     if (prevCount === 0) {
-      const hasInlineSpinner = Boolean(btn.querySelector('.animate-spin'));
       btn.setAttribute('aria-busy', 'true');
       btn.dataset.svPrevDisabled = btn.disabled ? '1' : '0';
-      if (hasInlineSpinner) {
-        btn.classList.add('sv-btn-loading-soft');
-      } else {
-        btn.classList.add('sv-btn-loading');
-      }
-      if (options.isMutation && !btn.disabled) {
+      btn.classList.add('sv-btn-loading');
+      if (!btn.disabled) {
         btn.disabled = true;
       }
     }
   }
 
   return (ok: boolean) => {
-    if (btn) {
+    if (btn && applySpinner) {
       const nextCount = Math.max(0, (activeCounts.get(btn) ?? 1) - 1);
       activeCounts.set(btn, nextCount);
       if (nextCount === 0) {
         btn.classList.remove('sv-btn-loading', 'sv-btn-loading-soft');
         btn.removeAttribute('aria-busy');
-        if (options.isMutation && btn.dataset.svPrevDisabled === '0') {
+        if (btn.dataset.svPrevDisabled === '0') {
           btn.disabled = false;
         }
         delete btn.dataset.svPrevDisabled;

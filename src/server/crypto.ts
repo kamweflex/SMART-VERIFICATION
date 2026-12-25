@@ -4,9 +4,18 @@ import crypto from 'crypto';
 // In production, set ENCRYPTION_KEY and SESSION_SECRET (64 hex chars / 32 bytes) in Secrets.
 const EPHEMERAL_ENC_KEY = crypto.randomBytes(32);
 
+function readNormalizedEncryptionKey(): string {
+  const raw = process.env['ENCRYPTION_KEY']?.trim() || '';
+  return raw.replace(/^["']|["']$/g, '').trim();
+}
+
+export function isPersistentEncryptionKeyConfigured(): boolean {
+  return readNormalizedEncryptionKey().length >= 32;
+}
+
 function getEncryptionKey(): Buffer {
-  const envKey = process.env['ENCRYPTION_KEY'];
-  if (envKey && envKey.length >= 32) {
+  const envKey = readNormalizedEncryptionKey();
+  if (envKey.length >= 32) {
     if (/^[0-9a-fA-F]{64}$/.test(envKey)) {
       return Buffer.from(envKey, 'hex');
     }
