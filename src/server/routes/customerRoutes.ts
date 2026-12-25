@@ -26,6 +26,7 @@ import {
   assignPaystackDedicatedAccount,
 } from '../paymentAdapter.ts';
 import { createRateLimiter } from '../rateLimit.ts';
+import { ProviderFundingError, reserveProviderFunding, releaseProviderFunding, settleProviderFunding } from '../services/providerFunding.ts';
 import {
   checkProviderTransactionStatus,
   executeVerificationRequest,
@@ -451,6 +452,35 @@ router.post('/customer/verifications', requireAuth, verifyLimiter, async (req: A
       return;
     }
 
+    // Reserve configured provider cost before a live Hubbu request. Mock runs do not consume real funding.
+    if (provider.environment !== 'mock') {
+      try {
+        if (!Number.isSafeInteger(service.baseCostKobo) || service.baseCostKobo <= 0) {
+          throw new Error('PROVIDER_COST_NOT_CONFIGURED');
+        }
+        await reserveProviderFunding({
+          provider: 'hubbu',
+          purchaseReference: verReq.reference,
+          amountKobo: service.baseCostKobo,
+          note: `Customer ${userId} verification service ${service.code}`,
+        });
+      } catch (error) {
+        await db.update(verificationRequests).set({
+          status: 'failed',
+          errorCode: 'PROVIDER_FUNDING_UNAVAILABLE',
+          errorMessage: 'Provider funding is not available for this request. No provider request was sent.',
+          completedAt: new Date(),
+        }).where(eq(verificationRequests.id, verReq.id));
+        if (error instanceof ProviderFundingError && error.message === 'INSUFFICIENT_PROVIDER_FUNDING') {
+          res.status(503).json({ reference: verReq.reference, status: 'failed', charged: false, error: 'This service is temporarily unavailable while the provider funding account is replenished. Your customer wallet has not been charged.' });
+          return;
+        }
+        console.error('Hubbu funding reservation failed:', error instanceof Error ? error.message : 'unknown');
+        res.status(503).json({ reference: verReq.reference, status: 'failed', charged: false, error: 'Provider funding could not be safely reserved. No provider request was sent.' });
+        return;
+      }
+    }
+
     // 5. Execute request through the SINGLE centralized API adapter
     const adapterResult = await executeVerificationRequest({
       serviceCode: service.code,
@@ -486,6 +516,13 @@ router.post('/customer/verifications', requireAuth, verifyLimiter, async (req: A
 
     // 6. Persist final state based strictly on provider response
     if (adapterResult.outcome === 'succeeded' && adapterResult.authorizedData) {
+      if (provider.environment !== 'mock') {
+        await settleProviderFunding({
+          purchaseReference: verReq.reference,
+          actorUserId: userId,
+          note: `Confirmed Hubbu verification ${service.code}`,
+        });
+      }
       const retentionExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30-day NDPC retention policy
       // Persist confirmed provider data first; wallet settlement can then be retried locally.
       const encryptedSettlementData = encryptSecret(JSON.stringify({
@@ -653,7 +690,10 @@ router.post('/customer/verifications', requireAuth, verifyLimiter, async (req: A
       return;
     }
 
-    // Confirmed provider failure: no wallet debit has been made, so no refund is necessary.
+    // Confirmed provider failure: release reserved provider funds; uncertain outcomes remain reserved.
+    if (provider.environment !== 'mock') {
+      await releaseProviderFunding(verReq.reference);
+    }
     await db
       .update(verificationRequests)
       .set({
