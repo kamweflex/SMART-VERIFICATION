@@ -15,7 +15,7 @@ type FundingEntry = {
 };
 type Summary = {
   account: { total_credits_kobo: number | string; total_debits_kobo: number | string; balance_kobo: number | string };
-  providerSpending: Array<{ provider: string; total_debits_kobo: number | string }>;
+  providerAccounts: Array<{ provider: 'hubbu' | 'megadata4u'; balance_kobo: number | string; total_credits_kobo: number | string; total_debits_kobo: number | string }>;
   entries: FundingEntry[];
   notice: string;
 };
@@ -67,7 +67,7 @@ export const AdminFundingAccountPanel: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({
           entryType,
-          ...(entryType === 'debit' ? { provider } : {}),
+          provider,
           amountNaira: amount,
           externalReference: externalReference.trim(),
           note: note.trim(),
@@ -76,7 +76,7 @@ export const AdminFundingAccountPanel: React.FC = () => {
       setAmountNaira('');
       setExternalReference('');
       setNote('');
-      showToast({ kind: 'success', text: 'Funding account ledger updated.' });
+      showToast({ kind: 'success', text: `${provider === 'hubbu' ? 'Hubbu' : 'MEGADATA4U'} funding account ledger updated.` });
       await load();
     } catch (err) {
       showToast({ kind: 'error', text: err instanceof Error ? err.message : 'Could not record the ledger entry.' });
@@ -94,15 +94,25 @@ export const AdminFundingAccountPanel: React.FC = () => {
       <div className="rounded-2xl bg-[#083D1F] text-white p-5 sm:p-7">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="text-sm text-emerald-200">Separate admin account</p>
+            <p className="text-sm text-emerald-200">Combined provider funding balances</p>
             <h2 className="mt-2 text-3xl sm:text-4xl font-bold font-mono tabular-nums">{formatNaira(balance)}</h2>
-            <p className="mt-2 text-sm text-emerald-100/80">Available ledger balance · separate from all customer wallets</p>
+            <p className="mt-2 text-sm text-emerald-100/80">Combined available balance · separate from customer wallets</p>
           </div>
           <div className="rounded-xl bg-white/10 p-3"><Wallet className="w-6 h-6" /></div>
         </div>
         <button type="button" onClick={() => void load()} disabled={loading} className="mt-5 inline-flex items-center gap-2 rounded-lg border border-white/20 px-3 py-2 text-sm hover:bg-white/10 disabled:opacity-50">
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} /> Refresh balance
         </button>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {(summary?.providerAccounts || []).map((account) => (
+          <div key={account.provider} className="rounded-xl border border-emerald-200 bg-white p-4">
+            <p className="text-sm text-slate-500">{account.provider === 'hubbu' ? 'Hubbu' : 'MEGADATA4U'} available balance</p>
+            <p className="mt-2 text-2xl font-semibold font-mono text-emerald-800">{formatNaira(Number(account.balance_kobo))}</p>
+            <p className="mt-1 text-xs text-slate-500">Deposits {formatNaira(Number(account.total_credits_kobo))} · provider costs {formatNaira(Number(account.total_debits_kobo))}</p>
+          </div>
+        ))}
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -117,27 +127,27 @@ export const AdminFundingAccountPanel: React.FC = () => {
       </div>
 
       <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-        <strong>Important:</strong> this balance is an accounting ledger, not proof of money held by SmartVarfy and not the live balance at Hubbu or MEGADATA4U. Only record deposits after they clear and provider payments after they are confirmed. This screen does not move money or automatically top up providers.
+        <strong>Important:</strong> each provider has its own accounting balance. These are manually recorded balances, not live provider API balances and not proof of money held by SmartVarfy. Only record a deposit after it clears into the selected provider wallet, and a payment after it is confirmed. This screen does not move money or top up providers.
       </div>
 
       <form onSubmit={submit} className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6 space-y-4">
         <div>
           <h3 className="font-semibold text-slate-900">Record a confirmed movement</h3>
-          <p className="mt-1 text-sm text-slate-500">Deposits increase this central account. Provider payments reduce it.</p>
+          <p className="mt-1 text-sm text-slate-500">Select the provider whose own balance received a deposit or paid a confirmed provider cost.</p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <label className="block text-sm font-medium text-slate-700">Movement
             <select value={entryType} onChange={(e) => setEntryType(e.target.value as 'credit' | 'debit')} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5">
-              <option value="credit">Record confirmed deposit</option>
-              <option value="debit">Record confirmed provider payment</option>
+              <option value="credit">Record deposit into selected provider wallet</option>
+              <option value="debit">Record confirmed provider cost/payment</option>
             </select>
           </label>
-          {entryType === 'debit' && <label className="block text-sm font-medium text-slate-700">Provider paid
+          <label className="block text-sm font-medium text-slate-700">Provider account
             <select value={provider} onChange={(e) => setProvider(e.target.value as 'hubbu' | 'megadata4u')} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5">
               <option value="hubbu">Hubbu</option>
               <option value="megadata4u">MEGADATA4U</option>
             </select>
-          </label>}
+          </label>
           <label className="block text-sm font-medium text-slate-700">Amount (NGN)
             <input type="number" min="1" max="20000000" step="0.01" required value={amountNaira} onChange={(e) => setAmountNaira(e.target.value)} placeholder="e.g. 25000" className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2.5" />
           </label>
@@ -155,7 +165,7 @@ export const AdminFundingAccountPanel: React.FC = () => {
 
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-200 p-4">
-          <h3 className="font-semibold text-slate-900">Recent account activity</h3>
+          <h3 className="font-semibold text-slate-900">Recent provider account activity</h3>
           <span className="text-xs text-slate-500">Latest 100</span>
         </div>
         <div className="overflow-x-auto">
