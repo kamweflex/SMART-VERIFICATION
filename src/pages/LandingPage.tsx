@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark.tsx';
+import { AndroidDownloadButton } from '../components/AndroidDownloadButton.tsx';
 import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
 import { formatNaira } from '../lib/api.ts';
 import type { VerificationServiceItem } from '../lib/types.ts';
@@ -228,6 +229,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </button>
                 </>
               )}
+              <AndroidDownloadButton variant="dark" />
               <PWAInstallButton variant="dark" />
             </div>
 
@@ -468,10 +470,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               Install SmartVarfy directly from your browser on Android or iOS, or package the same build using the included Capacitor configuration for the Google Play Store. Both clients share the same database, authentication tokens, wallet ledger, and verification services.
             </p>
             <div className="pt-2 flex flex-wrap items-center gap-3">
+              <AndroidDownloadButton variant="light" />
               <PWAInstallButton variant="light" />
               <span className="inline-flex items-center gap-1.5 text-xs text-slate-600">
                 <Smartphone className="w-4 h-4 text-emerald-700" />
-                Capacitor Android configuration included
+                Live-synced with www.smartvarfy.com.ng
               </span>
             </div>
           </div>

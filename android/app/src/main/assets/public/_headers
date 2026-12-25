@@ -1,0 +1,42 @@
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
+  Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+  Content-Security-Policy: frame-ancestors 'self';
+
+/index.html
+  Cache-Control: no-cache
+
+/sw.js
+  Cache-Control: no-cache
+
+/manifest.webmanifest
+  Cache-Control: no-cache
+
+/assets/services/*
+  Cache-Control: public, max-age=604800
+
+/assets/slips/*
+  Cache-Control: public, max-age=604800
+
+/assets/vtu/*
+  Cache-Control: public, max-age=604800
+
+/assets/*.js
+  Cache-Control: public, max-age=31536000, immutable
+
+/assets/*.mjs
+  Cache-Control: public, max-age=31536000, immutable
+
+/assets/*.css
+  Cache-Control: public, max-age=31536000, immutable
+
+/assets/*.woff2
+  Cache-Control: public, max-age=31536000, immutable
+
+/downloads/*.apk
+  Content-Type: application/vnd.android.package-archive
+  Content-Disposition: attachment; filename="SmartVarfy.apk"
+  Cache-Control: no-cache

@@ -1,0 +1,103 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'android/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'bun.lock'
+      - '.github/workflows/android-apk.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build production web assets
+        run: bun run build
+
+      - name: Sync Capacitor Android project
+        run: bunx cap sync android
+
+      - name: Make Gradle wrapper executable
+        working-directory: android
+        run: chmod +x gradlew
+
+      - name: Build Android APK (Debug)
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Prepare APK for Cloudflare static download
+        run: |
+          mkdir -p public/downloads
+          cp android/app/build/outputs/apk/debug/app-debug.apk public/downloads/smartvarfy.apk
+          SIZE_BYTES=$(stat -c%s public/downloads/smartvarfy.apk)
+          echo "APK size: $SIZE_BYTES bytes"
+          if [ "$SIZE_BYTES" -gt 25165824 ]; then
+            echo "WARNING: APK exceeds Cloudflare 25 MiB static asset limit; skipping commit to public/downloads/."
+            rm -f public/downloads/smartvarfy.apk
+            echo "APK_COMMITTABLE=false" >> "$GITHUB_ENV"
+          else
+            echo "APK_COMMITTABLE=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartvarfy-android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Publish latest-apk GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: SmartVarfy Android App (Latest)
+          body: Automatically built Capacitor Android APK for https://www.smartvarfy.com.ng.
+          files: android/app/build/outputs/apk/debug/app-debug.apk
+          prerelease: false
+          make_latest: true
+
+      - name: Commit APK to public/downloads for Cloudflare deploy
+        if: env.APK_COMMITTABLE == 'true' && github.event_name == 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/downloads/smartvarfy.apk
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(android): update compiled smartvarfy.apk [skip ci]"
+            git push origin main
+          fi

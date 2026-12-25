@@ -1,10 +1,17 @@
 {
-	"appId": "ng.smartverify.app",
-	"appName": "SmartVerify",
+	"appId": "ng.smartvarfy.app",
+	"appName": "SmartVarfy",
 	"webDir": "dist",
 	"server": {
+		"url": "https://www.smartvarfy.com.ng",
 		"androidScheme": "https",
-		"cleartext": false
+		"cleartext": false,
+		"allowNavigation": [
+			"www.smartvarfy.com.ng",
+			"smartvarfy.com.ng",
+			"checkout.paystack.com",
+			"standard.paystack.co"
+		]
 	},
 	"plugins": {
 		"SplashScreen": {

@@ -1,94 +1,48 @@
-# SmartVarfy — Native Android Build Guide (Capacitor)
+# SmartVarfy — Native Android APK Guide (Capacitor + GitHub → Cloudflare)
 
-The native Capacitor Android project is already generated in the `android/` directory (`appId: ng.smartvarfy.app`, `appName: SmartVarfy`, deep forest green splash `#083D1F` and status bar `#0D5C2F`) and synced with the web bundle in `dist/`.
+The native Capacitor Android project lives in `android/` (`appId: ng.smartvarfy.app`, `appName: SmartVarfy`, splash `#083D1F`, status bar `#0D5C2F`) and is configured to load your live website at **`https://www.smartvarfy.com.ng`** over HTTPS (`cleartext: false`).
 
-The web app, PWA, and Android app share the exact same React UI, Express API backend, PostgreSQL database, Hubbu verification routing, Paystack wallet funding, authentication sessions, and 4-digit Transaction PIN flow.
+## Automatic Live Website Updates
+Because `capacitor.config.json` sets:
+```json
+"server": {
+  "url": "https://www.smartvarfy.com.ng",
+  "androidScheme": "https",
+  "cleartext": false,
+  "allowNavigation": [
+    "www.smartvarfy.com.ng",
+    "smartvarfy.com.ng",
+    "checkout.paystack.com",
+    "standard.paystack.co"
+  ]
+}
+```
+Any design or feature update deployed to Cloudflare appears automatically inside the installed Android app—without users having to reinstall the APK. The native shell includes:
+- Native Android Splash Screen & Status Bar theming
+- Hardware Back Button navigation (`@capacitor/app`)
+- Native `DownloadManager` support for HTTPS PDF slips & receipts
+- Android App Links for `https://www.smartvarfy.com.ng` and `https://smartvarfy.com.ng`
 
-## Why No Pre-Built APK Is Included Here
+## Automatic APK Compilation (GitHub Actions → Cloudflare)
 
-The build container does not include JDK 17/21 or the Android SDK (`ANDROID_HOME`), so the final Gradle compilation (`assembleDebug` / `bundleRelease`) must be run locally in Android Studio or via CI (such as GitHub Actions).
+This workspace container does not include JDK or Android SDK (`ANDROID_HOME`), so the APK is compiled automatically by **`.github/workflows/android-apk.yml`** whenever you push to `main` (or trigger it manually in the GitHub **Actions** tab):
 
-## Option 1: Build with Android Studio (Recommended)
+1. Push this project to GitHub (`main` branch).
+2. GitHub Actions automatically:
+   - Installs dependencies with Bun (`bun install --frozen-lockfile`)
+   - Builds the web app (`bun run build`) and syncs Capacitor (`bunx cap sync android`)
+   - Compiles `android/app/build/outputs/apk/debug/app-debug.apk` with Java 21 + Android SDK
+   - Uploads the **`smartvarfy-android-apk`** artifact and updates the **`latest-apk`** GitHub Release
+   - Commits `public/downloads/smartvarfy.apk` back to `main` (with `[skip ci]`) so Cloudflare automatically deploys it to **`https://www.smartvarfy.com.ng/downloads/smartvarfy.apk`**
+3. On the live homepage, the **Download Android App (.APK)** button automatically checks and downloads `/downloads/smartvarfy.apk` (or set `VITE_ANDROID_APK_URL` to your GitHub Release download URL if you prefer).
 
-### Prerequisites
-- Node.js 20+
-- Android Studio (with Android SDK Platform 35+ & JDK 17/21)
-- Your deployed HTTPS backend URL
+> **Note for GitHub repository permissions:** Make sure **Settings → Actions → General → Workflow permissions** is set to **Read and write permissions** so the workflow can publish the release and commit `public/downloads/smartvarfy.apk`.
 
-### Steps
-1. Open `capacitor.config.json` and add `"url": "https://your-production-domain.com"` inside `"server"` before building a release APK/AAB:
-   ```json
-   "server": {
-     "androidScheme": "https",
-     "url": "https://your-production-domain.com",
-     "cleartext": false
-   }
-   ```
-   *(Never embed `API_SECRET_KEY`, `PAYSTACK_SECRET_KEY`, or `SQL_*` secrets in the Android app.)*
-2. Rebuild and sync the web assets into the Android project:
-   ```bash
-   npm run build
-   npx cap sync android
-   ```
-3. Open the native project in Android Studio:
-   ```bash
-   npx cap open android
-   ```
-4. Wait for Gradle Sync to finish, then:
-   - **Test APK**: **Build → Build Bundle(s) / APK(s) → Build APK(s)**
-   - **Google Play Release**: **Build → Generate Signed Bundle / APK** (select **Android App Bundle (AAB)**)
-
-## Option 2: Build Debug APK via Command Line
-
-Once JDK and Android SDK are installed on your machine:
+## Building Locally in Android Studio (Optional)
 ```bash
-npm run build
-npx cap sync android
-cd android
-./gradlew assembleDebug
+bun install
+bun run build
+bunx cap sync android
+bunx cap open android
 ```
-The generated APK will be located at:
-`android/app/build/outputs/apk/debug/app-debug.apk`
-
-## Option 3: Build APK in GitHub Actions (No Local Android Studio Needed)
-
-Create `.github/workflows/android-build.yml` in your repository:
-```yaml
-name: Build Android Debug APK
-on:
-  workflow_dispatch:
-  push:
-    branches: [main]
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - run: npm ci
-      - run: npm run build
-      - run: npx cap sync android
-      - name: Build Debug APK
-        working-directory: android
-        run: ./gradlew assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: smartvarfy-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-```
-Push to GitHub, open the **Actions** tab, and download the compiled `smartvarfy-debug-apk` artifact.
-
-## Shared Authentication Notes
-
-The Express backend supports both:
-- `Authorization: Bearer <token>` (native/mobile API clients)
-- Partitioned `HttpOnly; Secure; SameSite=None` session cookies (browser / WebView / PWA)
-
-Traffic is restricted to HTTPS only (`cleartext: false`).
+Then choose **Build → Build Bundle(s) / APK(s) → Build APK(s)** (or **Generate Signed Bundle / APK** for Google Play Store).
