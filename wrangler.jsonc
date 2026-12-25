@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "smartvarfy",
+  "name": "smart-verification",
   "compatibility_date": "2025-12-01",
   "assets": {
     "directory": "./dist",
