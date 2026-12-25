@@ -12,6 +12,7 @@ import developerApiRoutes, { customerApiKeyRoutes } from './src/server/routes/de
 import megadata4uRoutes from './src/server/routes/megadata4uRoutes.ts';
 import optimizerRoutes from './src/server/routes/optimizerRoutes.ts';
 import vtuCustomerRoutes from './src/server/routes/vtuCustomerRoutes.ts';
+import providerFundingRoutes from './src/server/routes/providerFundingRoutes.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env['PORT'] || 3000);
@@ -143,6 +144,7 @@ async function startServer() {
   app.use('/api/webhooks', webhookRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/api/admin/megadata4u', megadata4uRoutes);
+  app.use('/api/admin/provider-funding', providerFundingRoutes);
   app.use('/api/admin/optimizer', optimizerRoutes);
   app.use('/api/v1', developerApiRoutes);
   app.use('/api/customer/vtu', vtuCustomerRoutes);
