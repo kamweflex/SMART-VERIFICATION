@@ -1364,20 +1364,11 @@ router.post('/customer/verifications/:reference/reconcile', requireAuth, async (
 
     const check = await checkProviderTransactionStatus(verReq.reference, verReq.providerReference);
 
-    // If reconciliation later confirms a live provider outcome, finalize the matching
-    // funding reservation too. Older requests may predate this ledger, so a missing
-    // reservation is tolerated; other ledger errors remain visible for administrator review.
-    if (!check.isMock && (check.status === 'succeeded' || check.status === 'failed')) {
+    // Release a live provider reservation only when reconciliation explicitly confirms failure.
+    // Older requests may predate this ledger, so a missing reservation is tolerated.
+    if (!check.isMock && check.status === 'failed') {
       try {
-        if (check.status === 'succeeded') {
-          await settleProviderFunding({
-            purchaseReference: verReq.reference,
-            actorUserId: userId,
-            note: 'Confirmed Hubbu verification outcome during reconciliation',
-          });
-        } else {
-          await releaseProviderFunding(verReq.reference);
-        }
+        await releaseProviderFunding(verReq.reference);
       } catch (fundingError) {
         if (!(fundingError instanceof ProviderFundingError) || fundingError.message !== 'FUNDING_RESERVATION_NOT_FOUND') {
           throw fundingError;
