@@ -8,92 +8,116 @@ import { generateReference } from '../crypto.ts';
 const router = Router();
 const providerSchema = z.enum(['hubbu', 'megadata4u']);
 const entrySchema = z.object({
-  provider: providerSchema,
   entryType: z.enum(['credit', 'debit']),
+  provider: providerSchema.optional(),
   amountNaira: z.coerce.number().finite().positive().max(20_000_000),
   reference: z.string().trim().min(8).max(120).optional(),
-  externalReference: z.string().trim().max(160).optional(),
+  externalReference: z.string().trim().min(4).max(160),
   note: z.string().trim().min(4).max(500),
 }).strict();
 
-function parseProvider(value: unknown): 'hubbu' | 'megadata4u' | null {
-  const parsed = providerSchema.safeParse(value);
-  return parsed.success ? parsed.data : null;
-}
-
-// This ledger records verified money movements only. It never triggers provider payments.
 router.get('/summary', requireAdmin('api_config:manage'), async (_req, res) => {
   try {
-    const result = await db.execute(sql`
-      SELECT provider,
+    const totals = await db.execute(sql`
+      SELECT
         COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'credit'), 0)::bigint AS total_credits_kobo,
         COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'debit'), 0)::bigint AS total_debits_kobo,
         (COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'credit'), 0) -
-         COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'debit'), 0))::bigint AS ledger_balance_kobo
+         COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'debit'), 0))::bigint AS balance_kobo
       FROM provider_funding_ledger
+    `);
+    const byProvider = await db.execute(sql`
+      SELECT provider,
+        COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'debit'), 0)::bigint AS total_debits_kobo
+      FROM provider_funding_ledger WHERE entry_type = 'debit'
       GROUP BY provider
     `);
     const entries = await db.execute(sql`
       SELECT id, provider, entry_type, amount_kobo, reference, external_reference, note, created_at
-      FROM provider_funding_ledger
-      ORDER BY created_at DESC, id DESC
-      LIMIT 100
+      FROM provider_funding_ledger ORDER BY created_at DESC, id DESC LIMIT 100
     `);
     res.json({
-      balances: result.rows,
+      account: totals.rows[0] || { total_credits_kobo: 0, total_debits_kobo: 0, balance_kobo: 0 },
+      providerSpending: byProvider.rows,
       entries: entries.rows,
-      notice: 'Ledger balances are accounting records, not live provider balances or funds held by SmartVarfy.',
+      notice: 'This is a separate admin funding ledger. Record only deposits/payments already confirmed externally; this API does not move money or query live provider balances.',
     });
   } catch (error) {
-    console.error('Provider funding summary failed:', error instanceof Error ? error.message : 'unknown');
-    res.status(503).json({ error: 'Provider funding ledger is not ready. Apply the provider-funding SQL migration first.' });
+    console.error('Admin funding account summary failed:', error instanceof Error ? error.message : 'unknown');
+    res.status(503).json({ error: 'Admin funding account is not ready. Apply drizzle/0003_provider_funding_ledger.sql first.' });
   }
 });
 
-// Append-only record of an already completed deposit/payment. This route does not move money.
 router.post('/entries', requireAdmin('api_config:manage'), async (req, res) => {
   const authReq = req as AuthRequest;
   const parsed = entrySchema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid funding ledger entry.' });
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid funding entry.' });
     return;
   }
   if (!authReq.authUser?.id) {
     res.status(401).json({ error: 'Authenticated administrator required.' });
     return;
   }
-
+  if (parsed.data.entryType === 'debit' && !parsed.data.provider) {
+    res.status(400).json({ error: 'Choose the provider for a confirmed provider payment.' });
+    return;
+  }
+  if (parsed.data.entryType === 'credit' && parsed.data.provider) {
+    res.status(400).json({ error: 'Deposits belong to the central admin funding account, not a provider sub-account.' });
+    return;
+  }
   const amountKobo = Math.round(parsed.data.amountNaira * 100);
   if (!Number.isSafeInteger(amountKobo) || amountKobo < 1 || amountKobo > 2_000_000_000) {
     res.status(400).json({ error: 'Amount is outside the supported range.' });
     return;
   }
-
   const reference = parsed.data.reference || generateReference('WAL');
-  const externalReference = parsed.data.externalReference?.trim() || null;
+  const externalReference = parsed.data.externalReference.trim();
   const note = parsed.data.note.trim();
 
   try {
-    const inserted = await db.execute(sql`
-      INSERT INTO provider_funding_ledger
-        (provider, entry_type, amount_kobo, reference, external_reference, note, created_by)
-      VALUES
-        (${parsed.data.provider}, ${parsed.data.entryType}, ${amountKobo}, ${reference},
-         ${externalReference}, ${note}, ${authReq.authUser.id})
-      ON CONFLICT (reference) DO NOTHING
-      RETURNING id, provider, entry_type, amount_kobo, reference, external_reference, note, created_at
-    `);
-    if (inserted.rows.length === 0) {
-      res.status(409).json({ error: 'That ledger reference has already been recorded. Use a unique reference for each movement.' });
+    // Keep the balance non-negative and prevent concurrent debits from overspending.
+    const inserted = await db.transaction(async (tx) => {
+      if (parsed.data.entryType === 'debit') {
+        const locked = await tx.execute(sql`SELECT pg_advisory_xact_lock(71420931)`);
+        const balance = await tx.execute(sql`
+          SELECT
+            COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'credit'), 0) -
+            COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'debit'), 0) AS balance_kobo
+          FROM provider_funding_ledger
+        `);
+        const current = Number(balance.rows[0]?.balance_kobo ?? 0);
+        if (current < amountKobo) throw new Error('INSUFFICIENT_ADMIN_FUNDING_BALANCE');
+      }
+      const result = await tx.execute(sql`
+        INSERT INTO provider_funding_ledger
+          (provider, entry_type, amount_kobo, reference, external_reference, note, created_by)
+        VALUES
+          (${parsed.data.provider || null}, ${parsed.data.entryType}, ${amountKobo},
+           ${reference}, ${externalReference}, ${note}, ${authReq.authUser!.id})
+        ON CONFLICT (reference) DO NOTHING
+        RETURNING id, provider, entry_type, amount_kobo, reference, external_reference, note, created_at
+      `);
+      return result.rows[0] || null;
+    });
+    if (!inserted) {
+      res.status(409).json({ error: 'That ledger reference has already been recorded.' });
       return;
     }
     res.status(201).json({
-      entry: inserted.rows[0],
-      notice: 'Recorded for accounting only. No money was transferred by this request.',
+      entry: inserted,
+      notice: parsed.data.entryType === 'credit'
+        ? 'Confirmed deposit recorded. No deposit was processed by this request.'
+        : 'Confirmed provider payment recorded. No payment was sent by this request.',
     });
   } catch (error) {
-    console.error('Provider funding ledger write failed:', error instanceof Error ? error.message : 'unknown');
-    res.status(503).json({ error: 'Unable to record this entry. Confirm the migration is applied and retry with the same reference only after checking the ledger.' });
+    if (error instanceof Error && error.message === 'INSUFFICIENT_ADMIN_FUNDING_BALANCE') {
+      res.status(409).json({ error: 'Insufficient admin funding account balance for this debit.' });
+      return;
+    }
+    console.error('Admin funding account entry failed:', error instanceof Error ? error.message : 'unknown');
+    res.status(503).json({ error: 'Unable to record the entry. Check migration status and the external transaction before retrying.' });
   }
 });
 
