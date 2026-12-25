@@ -5,7 +5,7 @@ import { showToast } from '../lib/buttonActivity.ts';
 
 type FundingEntry = {
   id: number;
-  provider: 'hubbu' | 'megadata4u' | null;
+  provider: 'hubbu' | 'megadata4u';
   entry_type: 'credit' | 'debit';
   amount_kobo: number | string;
   reference: string;
