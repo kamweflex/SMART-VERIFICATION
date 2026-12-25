@@ -27,15 +27,16 @@ router.get('/summary', requireAdmin('api_config:manage'), async (_req, res) => {
       FROM provider_funding_ledger
     `);
     const available = await db.execute(sql`
-      SELECT provider,
-        COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'credit'), 0)
-        - COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'debit'), 0)
-        - COALESCE((SELECT SUM(r.amount_kobo) FROM provider_funding_reservations r WHERE r.provider = l.provider AND r.status = 'reserved'), 0)
+      SELECT p.provider,
+        COALESCE(SUM(l.amount_kobo) FILTER (WHERE l.entry_type = 'credit'), 0)
+        - COALESCE(SUM(l.amount_kobo) FILTER (WHERE l.entry_type = 'debit'), 0)
+        - COALESCE((SELECT SUM(r.amount_kobo) FROM provider_funding_reservations r WHERE r.provider = p.provider AND r.status = 'reserved'), 0)
         AS balance_kobo,
-        COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'credit'), 0) AS total_credits_kobo,
-        COALESCE(SUM(amount_kobo) FILTER (WHERE entry_type = 'debit'), 0) AS total_debits_kobo
-      FROM provider_funding_ledger l
-      GROUP BY provider
+        COALESCE(SUM(l.amount_kobo) FILTER (WHERE l.entry_type = 'credit'), 0) AS total_credits_kobo,
+        COALESCE(SUM(l.amount_kobo) FILTER (WHERE l.entry_type = 'debit'), 0) AS total_debits_kobo
+      FROM (VALUES ('hubbu'::text), ('megadata4u'::text)) AS p(provider)
+      LEFT JOIN provider_funding_ledger l ON l.provider = p.provider
+      GROUP BY p.provider
     `);
     const reservations = await db.execute(sql`
       SELECT provider, purchase_reference, amount_kobo, status, note, created_at, updated_at
@@ -56,7 +57,7 @@ router.get('/summary', requireAdmin('api_config:manage'), async (_req, res) => {
       providerAccounts: byProvider,
       entries: entries.rows,
       reservations: reservations.rows,
-      notice: 'Separate admin funding ledger. Available balance excludes funds reserved for in-flight provider purchases; this account does not itself transfer money or expose provider credentials.',
+      notice: 'Separate provider funding ledgers. Each available balance excludes reservations for that provider's in-flight purchases; the ledger does not itself transfer money or expose provider credentials.',
     });
   } catch (error) {
     console.error('Admin funding account summary failed:', error instanceof Error ? error.message : 'unknown');
@@ -121,7 +122,7 @@ router.post('/entries', requireAdmin('api_config:manage'), async (req, res) => {
     });
   } catch (error) {
     if (error instanceof Error && error.message === 'INSUFFICIENT_ADMIN_FUNDING_BALANCE') {
-      res.status(409).json({ error: 'Insufficient admin funding account balance for this debit.' });
+      res.status(409).json({ error: 'Insufficient balance in the selected provider funding account for this debit.' });
       return;
     }
     console.error('Admin funding account entry failed:', error instanceof Error ? error.message : 'unknown');
