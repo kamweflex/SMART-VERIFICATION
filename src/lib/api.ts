@@ -12,6 +12,17 @@ export function setAuthToken(token: string | null) {
 // talking to https://api.smartvarfy.com.ng). Empty string preserves same-origin requests.
 const API_BASE_URL = String(import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '');
 
+const RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
+export const HIGH_TRAFFIC_MESSAGE = 'High traffic, please try again in a few seconds';
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+}
+
 function resolveApiUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
   if (!API_BASE_URL) return path;
@@ -21,6 +32,11 @@ function resolveApiUrl(path: string): string {
 
 export function getAuthToken(): string | null {
   return memoryToken;
+}
+
+export interface ApiRetryOptions {
+  retries?: number;
+  onRetry?: (attempt: number, maxRetries: number, message: string) => void;
 }
 
 export class ApiError extends Error {
@@ -36,6 +52,7 @@ export class ApiError extends Error {
 export async function apiRequest<T = unknown>(
   path: string,
   options: RequestInit = {},
+  retryOptions: ApiRetryOptions = {},
 ): Promise<T> {
   const headers = new Headers(options.headers);
   headers.set('X-Requested-With', 'SmartVarfy');
@@ -49,32 +66,67 @@ export async function apiRequest<T = unknown>(
   const method = (options.method || 'GET').toUpperCase();
   const isMutation = method !== 'GET' && method !== 'HEAD';
   const isLogout = path.includes('/auth/logout');
+  const isIdempotentPost = path.includes('/customer/verifications');
+  const maxRetries =
+    retryOptions.retries !== undefined
+      ? Math.max(0, Math.min(retryOptions.retries, RETRY_DELAYS_MS.length))
+      : !isMutation || isIdempotentPost
+        ? RETRY_DELAYS_MS.length
+        : 0;
+
   const finishActivity = beginButtonActivity({
     isMutation,
     fallbackSuccessText: isMutation && !isLogout ? 'Action completed successfully.' : undefined,
   });
 
+  const targetUrl = resolveApiUrl(path);
+
   try {
-    const res = await fetch(resolveApiUrl(path), {
-      ...options,
-      headers,
-      credentials: 'include',
-    });
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        const res = await fetch(targetUrl, {
+          ...options,
+          headers,
+          credentials: 'include',
+        });
 
-    const contentType = res.headers.get('content-type') || '';
-    const data = contentType.includes('application/json') ? await res.json() : {};
+        const contentType = res.headers.get('content-type') || '';
+        const data = contentType.includes('application/json') ? await res.json() : {};
+        const retriesExhaustedUpstream = res.headers.get('x-sv-retries-exhausted') === '1';
 
-    if (!res.ok) {
-      finishActivity(false);
-      throw new ApiError(
-        (data as { error?: string }).error || `Request failed (${res.status})`,
-        res.status,
-        data as Record<string, unknown>,
-      );
+        if (!res.ok) {
+          if (!retriesExhaustedUpstream && isRetryableStatus(res.status) && attempt < maxRetries) {
+            retryOptions.onRetry?.(attempt + 1, maxRetries, 'Please wait, verifying...');
+            await sleep(RETRY_DELAYS_MS[attempt]);
+            continue;
+          }
+
+          finishActivity(false);
+          const message = isRetryableStatus(res.status)
+            ? HIGH_TRAFFIC_MESSAGE
+            : (data as { error?: string }).error || `Request failed (${res.status})`;
+          throw new ApiError(message, res.status, data as Record<string, unknown>);
+        }
+
+        finishActivity(true);
+        return data as T;
+      } catch (err) {
+        if (err instanceof ApiError) {
+          throw err;
+        }
+        // Network / connection failure: retry with exponential backoff (1s, 2s, 4s)
+        if (attempt < maxRetries) {
+          retryOptions.onRetry?.(attempt + 1, maxRetries, 'Please wait, verifying...');
+          await sleep(RETRY_DELAYS_MS[attempt]);
+          continue;
+        }
+        finishActivity(false);
+        throw new ApiError(HIGH_TRAFFIC_MESSAGE, 503);
+      }
     }
 
-    finishActivity(true);
-    return data as T;
+    finishActivity(false);
+    throw new ApiError(HIGH_TRAFFIC_MESSAGE, 503);
   } catch (err) {
     finishActivity(false);
     throw err;

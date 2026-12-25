@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -332,6 +332,11 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [genericConsent, setGenericConsent] = useState(false);
 
   const [submittingVerify, setSubmittingVerify] = useState(false);
+  const submitLockRef = useRef(false);
+  const completedVerificationCacheRef = useRef<
+    Map<string, { reference: string; status: string; isMockResult?: boolean }>
+  >(new Map());
+  const inFlightVerificationKeysRef = useRef<Set<string>>(new Set());
 
   // Wallet funding state (Paystack)
   const [depositAmount, setDepositAmount] = useState('2000');
@@ -493,6 +498,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     consentPurpose?: string;
     onReset?: () => void;
   }) => {
+    if (submitLockRef.current) {
+      return;
+    }
+
     if (!user.hasTransactionPin) {
       setFeedback({
         kind: 'warning',
@@ -507,34 +516,92 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       return;
     }
 
-    setFeedback(null);
+    // Acquire synchronous lock immediately (before any await) to block rapid double-clicks
+    submitLockRef.current = true;
+    setFeedback({ kind: 'warning', text: 'Please wait, verifying...' });
     setSubmittingVerify(true);
+
+    // Build a non-reversible SHA-256 fingerprint so raw IDs are never cached unmasked in memory keys
+    let fingerprint = '';
     try {
+      const sortedFields = Object.keys(payload.fields)
+        .sort()
+        .map((k) => [k, (payload.fields[k] || '').trim()]);
+      const canonical = JSON.stringify({
+        u: user.id,
+        s: payload.serviceCode,
+        m: payload.verificationMethod || '',
+        t: payload.slipType || '',
+        f: sortedFields,
+      });
+      fingerprint = canonical;
+      if (typeof crypto !== 'undefined' && crypto.subtle) {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+        fingerprint = Array.from(new Uint8Array(digest))
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+      }
+
+      // Avoid duplicate API calls if the same verification already succeeded in this session
+      const cached = completedVerificationCacheRef.current.get(fingerprint);
+      if (cached && cached.status === 'succeeded') {
+        const slipLabel = payload.slipType ? formatSlipLabel(payload.slipType) : 'Verification Slip';
+        setLastCompletedRef({ reference: cached.reference, label: slipLabel, isMock: cached.isMockResult });
+        setFeedback({
+          kind: 'success',
+          text: `Already verified (Ref ${cached.reference}). Reused saved result without charging again.`,
+        });
+        await openReceipt(cached.reference);
+        return;
+      }
+
+      if (inFlightVerificationKeysRef.current.has(fingerprint)) {
+        return;
+      }
+
+      inFlightVerificationKeysRef.current.add(fingerprint);
+
+      // Reuse one idempotency key across all automatic retries so the wallet is never double-charged
+      const stableIdempotencyKey = generateIdempotencyKey('ver');
       const res = await apiRequest<{
         reference: string;
         status: string;
         isMockResult?: boolean;
         errorMessage?: string;
         message?: string;
-      }>('/api/customer/verifications', {
-        method: 'POST',
-        body: JSON.stringify({
-          serviceCode: payload.serviceCode,
-          fields: payload.fields,
-          consentAccepted: true,
-          consentPurpose: payload.consentPurpose || 'Data owner authorization confirmed',
-          slipType: payload.slipType,
-          verificationMethod: payload.verificationMethod,
-          nonRefundableAccepted: payload.nonRefundableAccepted || false,
-          transactionPin: payload.transactionPin,
-          idempotencyKey: generateIdempotencyKey('ver'),
-        }),
-      });
+      }>(
+        '/api/customer/verifications',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            serviceCode: payload.serviceCode,
+            fields: payload.fields,
+            consentAccepted: true,
+            consentPurpose: payload.consentPurpose || 'Data owner authorization confirmed',
+            slipType: payload.slipType,
+            verificationMethod: payload.verificationMethod,
+            nonRefundableAccepted: payload.nonRefundableAccepted || false,
+            transactionPin: payload.transactionPin,
+            idempotencyKey: stableIdempotencyKey,
+          }),
+        },
+        {
+          retries: 3,
+          onRetry: () => {
+            setFeedback({ kind: 'warning', text: 'Please wait, verifying...' });
+          },
+        },
+      );
 
       await Promise.all([loadDashboard(), loadHistory()]);
       payload.onReset?.();
 
       if (res.status === 'succeeded') {
+        completedVerificationCacheRef.current.set(fingerprint, {
+          reference: res.reference,
+          status: res.status,
+          isMockResult: res.isMockResult,
+        });
         const slipLabel = payload.slipType ? formatSlipLabel(payload.slipType) : 'Verification Slip';
         setLastCompletedRef({ reference: res.reference, label: slipLabel, isMock: res.isMockResult });
         setFeedback({
@@ -552,9 +619,11 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       await Promise.all([loadDashboard(), loadHistory()]);
       setFeedback({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Request failed.',
+        text: err instanceof Error ? err.message : 'High traffic, please try again in a few seconds',
       });
     } finally {
+      if (fingerprint) inFlightVerificationKeysRef.current.delete(fingerprint);
+      submitLockRef.current = false;
       setSubmittingVerify(false);
     }
   };
@@ -1935,7 +2004,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                     className="px-6 py-3.5 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white min-h-[48px]"
                   >
                     {submittingVerify
-                      ? 'Verifying NIN…'
+                      ? 'Please wait, verifying...'
                       : wallet.balanceKobo < activeSlipPrice
                         ? 'Insufficient Balance — Fund Wallet'
                         : `Verify NIN (${formatNaira(activeSlipPrice)})`}
@@ -2166,7 +2235,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                     className="px-6 py-3.5 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white min-h-[48px]"
                   >
                     {submittingVerify
-                      ? 'Submitting Validation…'
+                      ? 'Please wait, verifying...'
                       : wallet.balanceKobo < (validationService?.priceKobo || 99900)
                         ? 'Insufficient Balance — Fund Wallet'
                         : `Submit Validation (${formatNaira(validationService?.priceKobo || 99900)})`}
@@ -2267,7 +2336,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                     className="px-6 py-3.5 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white min-h-[48px]"
                   >
                     {submittingVerify
-                      ? 'Submitting…'
+                      ? 'Please wait, verifying...'
                       : wallet.balanceKobo < (personalisationService?.priceKobo || 23000)
                         ? 'Insufficient Balance — Fund Wallet'
                         : `Submit (${formatNaira(personalisationService?.priceKobo || 23000)})`}
@@ -2423,7 +2492,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                     className="px-6 py-3.5 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white min-h-[48px]"
                   >
                     {submittingVerify
-                      ? 'Submitting…'
+                      ? 'Please wait, verifying...'
                       : wallet.balanceKobo < (ipeService?.priceKobo || 49900)
                         ? 'Insufficient Balance — Fund Wallet'
                         : `Submit (${formatNaira(ipeService?.priceKobo || 49900)})`}
@@ -2615,7 +2684,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   className="px-6 py-3.5 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white min-h-[48px]"
                 >
                   {submittingVerify
-                    ? 'Submitting…'
+                    ? 'Please wait, verifying...'
                     : wallet.balanceKobo < selectedService.priceKobo
                       ? 'Insufficient Balance — Fund Wallet'
                       : `Submit (${formatNaira(selectedService.priceKobo)})`}

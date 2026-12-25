@@ -3,11 +3,142 @@ interface Env {
   BACKEND_ORIGIN?: string;
 }
 
-function jsonError(message: string, status: number): Response {
+const HIGH_TRAFFIC_MESSAGE = "High traffic, please try again in a few seconds";
+const RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
+const MAX_REQUESTS_PER_MINUTE = 10;
+const THROTTLE_WINDOW_MS = 60_000;
+const MAX_QUEUE_SIZE = 50;
+
+interface QueueJob<T> {
+  run: () => Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+}
+
+// Per-isolate in-memory sliding-window throttle (max 10 upstream calls / minute)
+const requestTimestamps: number[] = [];
+const pendingQueue: Array<QueueJob<Response>> = [];
+let drainingQueue = false;
+
+// Deduplicate simultaneous identical in-flight verification requests inside this isolate
+const inFlightVerifications = new Map<string, Promise<Response>>();
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function pruneWindow(now: number): void {
+  while (requestTimestamps.length > 0 && now - requestTimestamps[0] >= THROTTLE_WINDOW_MS) {
+    requestTimestamps.shift();
+  }
+}
+
+function drainQueue(): void {
+  if (drainingQueue) return;
+  drainingQueue = true;
+
+  const step = async (): Promise<void> => {
+    while (pendingQueue.length > 0) {
+      const now = Date.now();
+      pruneWindow(now);
+
+      if (requestTimestamps.length >= MAX_REQUESTS_PER_MINUTE) {
+        const waitMs = Math.max(50, THROTTLE_WINDOW_MS - (now - requestTimestamps[0]) + 25);
+        await sleep(waitMs);
+        continue;
+      }
+
+      const job = pendingQueue.shift();
+      if (!job) break;
+      requestTimestamps.push(Date.now());
+      // Run upstream call without blocking the next slot once dispatched inside the window
+      job.run().then(job.resolve, job.reject);
+    }
+    drainingQueue = false;
+  };
+
+  void step();
+}
+
+function enqueueThrottled(run: () => Promise<Response>): Promise<Response> {
+  const now = Date.now();
+  pruneWindow(now);
+
+  if (requestTimestamps.length < MAX_REQUESTS_PER_MINUTE && pendingQueue.length === 0) {
+    requestTimestamps.push(now);
+    return run();
+  }
+
+  if (pendingQueue.length >= MAX_QUEUE_SIZE) {
+    return Promise.resolve(jsonError(HIGH_TRAFFIC_MESSAGE, 429, { "x-sv-retries-exhausted": "1" }));
+  }
+
+  return new Promise<Response>((resolve, reject) => {
+    pendingQueue.push({ run, resolve, reject });
+    drainQueue();
+  });
+}
+
+function jsonError(message: string, status: number, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify({ error: message }), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      ...extraHeaders,
+    },
   });
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const data = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function fetchWithRetry(
+  url: string,
+  method: string,
+  headers: Headers,
+  bodyBuffer: ArrayBuffer | undefined,
+): Promise<Response> {
+  let lastStatus = 503;
+
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      const upstreamRequest = new Request(url, {
+        method,
+        headers: new Headers(headers),
+        body: method === "GET" || method === "HEAD" ? undefined : bodyBuffer?.slice(0),
+        redirect: "manual",
+      });
+
+      const response = await fetch(upstreamRequest);
+      if (!isRetryableStatus(response.status)) {
+        return response;
+      }
+
+      lastStatus = response.status;
+      if (attempt === RETRY_DELAYS_MS.length) {
+        return jsonError(HIGH_TRAFFIC_MESSAGE, lastStatus, { "x-sv-retries-exhausted": "1" });
+      }
+    } catch {
+      lastStatus = 503;
+      if (attempt === RETRY_DELAYS_MS.length) {
+        return jsonError(HIGH_TRAFFIC_MESSAGE, 503, { "x-sv-retries-exhausted": "1" });
+      }
+    }
+
+    await sleep(RETRY_DELAYS_MS[attempt]);
+  }
+
+  return jsonError(HIGH_TRAFFIC_MESSAGE, lastStatus, { "x-sv-retries-exhausted": "1" });
 }
 
 export default {
@@ -17,14 +148,14 @@ export default {
     // Route only API requests to the existing backend; static pages remain on Cloudflare.
     if (incoming.pathname === "/api" || incoming.pathname.startsWith("/api/")) {
       if (!env.BACKEND_ORIGIN) {
-        return jsonError("Smart Verify API origin is not configured in Cloudflare.", 503);
+        return jsonError("SmartVarfy API origin is not configured in Cloudflare.", 503);
       }
 
       let origin: URL;
       try {
         origin = new URL(env.BACKEND_ORIGIN);
       } catch {
-        return jsonError("Smart Verify API origin is incorrectly configured.", 500);
+        return jsonError("SmartVarfy API origin is incorrectly configured.", 500);
       }
 
       if (
@@ -48,14 +179,53 @@ export default {
       headers.set("X-Forwarded-Host", incoming.host);
       headers.set("X-Forwarded-Proto", incoming.protocol.slice(0, -1));
 
-      const upstreamRequest = new Request(target.toString(), {
-        method: request.method,
-        headers,
-        body: request.method === "GET" || request.method === "HEAD" ? undefined : request.body,
-        redirect: "manual",
-      });
+      const isHealth = incoming.pathname === "/api/health";
+      const isWebhook = incoming.pathname.startsWith("/api/webhooks/");
+      const method = request.method.toUpperCase();
 
-      return fetch(upstreamRequest);
+      // Never throttle or delay health probes or Paystack webhooks
+      if (isHealth || isWebhook) {
+        const directRequest = new Request(target.toString(), {
+          method,
+          headers,
+          body: method === "GET" || method === "HEAD" ? undefined : request.body,
+          redirect: "manual",
+        });
+        return fetch(directRequest);
+      }
+
+      // Buffer body once so retries can safely replay the exact request (including idempotencyKey)
+      const bodyBuffer =
+        method === "GET" || method === "HEAD" ? undefined : await request.arrayBuffer();
+
+      const executeUpstream = () =>
+        enqueueThrottled(() => fetchWithRetry(target.toString(), method, headers, bodyBuffer));
+
+      // Collapse simultaneous duplicate verification POSTs inside the same isolate
+      const isVerificationPost =
+        method === "POST" && incoming.pathname === "/api/customer/verifications" && bodyBuffer;
+      if (isVerificationPost) {
+        const authFingerprint = headers.get("authorization") || headers.get("cookie") || "anon";
+        const bodyText = new TextDecoder().decode(bodyBuffer);
+        const dedupeKey = await sha256Hex(`${authFingerprint}::${bodyText}`);
+
+        const existing = inFlightVerifications.get(dedupeKey);
+        if (existing) {
+          const shared = await existing;
+          return shared.clone();
+        }
+
+        const promise = executeUpstream();
+        inFlightVerifications.set(dedupeKey, promise);
+        try {
+          const response = await promise;
+          return response.clone();
+        } finally {
+          inFlightVerifications.delete(dedupeKey);
+        }
+      }
+
+      return executeUpstream();
     }
 
     return env.ASSETS.fetch(request);

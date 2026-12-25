@@ -5,7 +5,11 @@ import { admins, permissions, rolePermissions, roles, sessions, users } from '..
 import { generateSecureToken, hashToken } from './crypto.ts';
 
 export const SESSION_COOKIE_NAME = 'nt_session';
-const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// Keep sessions active for 400 days (Chromium's maximum cookie Max-Age) and renew automatically on use.
+export const SESSION_TTL_MS = 400 * 24 * 60 * 60 * 1000;
+export const SESSION_COOKIE_MAX_AGE_SECONDS = Math.floor(SESSION_TTL_MS / 1000);
+// Refresh the database expiry when remaining lifetime drops below 399 days (at most once per day per session).
+const SESSION_SLIDE_THRESHOLD_MS = 399 * 24 * 60 * 60 * 1000;
 
 export interface AuthenticatedUser {
   id: number;
@@ -61,17 +65,18 @@ export function extractRequestToken(req: Request): { token: string | null; sourc
 }
 
 export function setSessionCookie(res: Response, token: string): void {
-  // Emit Partitioned HttpOnly SameSite=None cookie for iframe compatibility and security
+  // Emit Partitioned HttpOnly SameSite=None cookie with 400-day sliding expiry for web and Android WebView persistence
+  const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toUTCString();
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${SESSION_COOKIE_MAX_AGE_SECONDS}; Expires=${expiresAt}`,
   );
 }
 
 export function clearSessionCookie(res: Response): void {
   res.setHeader(
     'Set-Cookie',
-    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0`,
+    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`,
   );
 }
 
@@ -105,6 +110,7 @@ export async function loadUserByToken(token: string): Promise<AuthenticatedUser 
   const rows = await db
     .select({
       sessionId: sessions.id,
+      sessionExpiresAt: sessions.expiresAt,
       userId: users.id,
       email: users.email,
       phone: users.phone,
@@ -125,6 +131,18 @@ export async function loadUserByToken(token: string): Promise<AuthenticatedUser 
 
   if (rows.length === 0) return null;
   const u = rows[0];
+
+  // Slide session expiry forward in the database so active users stay signed in until manual logout
+  if (u.sessionExpiresAt.getTime() - now.getTime() < SESSION_SLIDE_THRESHOLD_MS) {
+    try {
+      await db
+        .update(sessions)
+        .set({ expiresAt: new Date(now.getTime() + SESSION_TTL_MS) })
+        .where(eq(sessions.id, u.sessionId));
+    } catch (err) {
+      console.error('Session renewal skipped:', err instanceof Error ? err.message : 'unknown');
+    }
+  }
 
   const user: AuthenticatedUser = {
     id: u.userId,

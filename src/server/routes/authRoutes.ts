@@ -7,6 +7,7 @@ import { ensureSystemSeeded, getSuperAdminRoleId } from '../../db/seed.ts';
 import {
   clearSessionCookie,
   createSession,
+  extractRequestToken,
   requireAuth,
   revokeSession,
   setSessionCookie,
@@ -395,9 +396,12 @@ router.post('/logout', async (req: AuthRequest, res) => {
     const cookies = req.headers.cookie || '';
     const match = cookies.match(/(?:^|;\s*)nt_session=([^;]+)/);
     const tokenFromCookie = match ? decodeURIComponent(match[1]) : null;
-    const token = tokenFromBearer || tokenFromCookie;
+    const extracted = extractRequestToken(req);
 
-    if (token) {
+    const tokensToRevoke = new Set(
+      [tokenFromBearer, tokenFromCookie, extracted.token].filter((t): t is string => Boolean(t)),
+    );
+    for (const token of tokensToRevoke) {
       await revokeSession(token);
     }
     clearSessionCookie(res);
@@ -413,6 +417,10 @@ router.post('/logout', async (req: AuthRequest, res) => {
 router.get('/me', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = req.authUser!;
+    // Slide the 400-day HttpOnly cookie forward on visit/reload so active users stay signed in until manual logout
+    if (req.authSource === 'cookie' && req.authToken) {
+      setSessionCookie(res, req.authToken);
+    }
     const [wallet] = await db.select().from(wallets).where(eq(wallets.userId, user.id)).limit(1);
     const [{ value: unreadNotifications }] = await db
       .select({ value: count() })

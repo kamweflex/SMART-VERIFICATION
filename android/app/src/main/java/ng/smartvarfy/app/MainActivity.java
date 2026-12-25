@@ -26,6 +26,9 @@ public class MainActivity extends BridgeActivity {
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
 
+        CookieManager cookieManager = CookieManager.getInstance();
+        cookieManager.setAcceptCookie(true);
+
         // Route HTTPS file downloads (such as PDF verification slips and receipts) to Android DownloadManager
         webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
             if (url == null || !url.startsWith("https://")) {
@@ -61,5 +64,17 @@ public class MainActivity extends BridgeActivity {
                 Toast.makeText(this, "Unable to start download.", Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    @Override
+    protected void onPause() {
+        CookieManager.getInstance().flush();
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        CookieManager.getInstance().flush();
+        super.onStop();
     }
 }

@@ -4,7 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import { OfflineIndicator } from './components/PWAInstallButton.tsx';
 import { ToastHost } from './components/ToastHost.tsx';
 import { WhatsAppButton } from './components/WhatsAppButton.tsx';
-import { apiRequest, setAuthToken } from './lib/api.ts';
+import { ApiError, apiRequest, setAuthToken } from './lib/api.ts';
 import { installButtonActivityListeners } from './lib/buttonActivity.ts';
 import type { UserProfile, VerificationServiceItem } from './lib/types.ts';
 import type { AuthMode } from './pages/AuthPage.tsx';
@@ -40,6 +40,9 @@ export default function App() {
   const childBackHandlerRef = useRef<(() => boolean) | null>(null);
   const viewRef = useRef<View>('landing');
   viewRef.current = view;
+  const userRef = useRef<UserProfile | null>(null);
+  userRef.current = user;
+  const lastSessionRefreshRef = useRef<number>(0);
 
   const registerBackHandler = useCallback((fn: (() => boolean) | null) => {
     childBackHandlerRef.current = fn;
@@ -160,16 +163,53 @@ export default function App() {
   const refreshSession = useCallback(async (navigateOnSuccess = false) => {
     try {
       const data = await apiRequest<{ user: UserProfile }>('/api/auth/me');
+      lastSessionRefreshRef.current = Date.now();
       setUser(data.user);
       if (navigateOnSuccess) {
         navigateView(data.user.admin ? 'admin' : 'customer', true);
       }
       return data.user;
-    } catch {
-      setUser(null);
-      return null;
+    } catch (err) {
+      // Only log out when the server explicitly rejects the session (401/403).
+      // Keep the user signed in across offline moments, 429 rate limits, and 5xx glitches.
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        setAuthToken(null);
+        setUser(null);
+        if (viewRef.current === 'customer' || viewRef.current === 'admin') {
+          navigateView('landing', true);
+        }
+        return null;
+      }
+      return userRef.current;
     }
   }, [navigateView]);
+
+  // Silently keep active sessions refreshed when reconnecting or resuming the Android app
+  useEffect(() => {
+    const SESSION_KEEPALIVE_INTERVAL_MS = 6 * 60 * 60 * 1000;
+    const maybeRenewSession = () => {
+      if (!userRef.current) return;
+      if (Date.now() - lastSessionRefreshRef.current < SESSION_KEEPALIVE_INTERVAL_MS) return;
+      void refreshSession(false);
+    };
+    window.addEventListener('online', maybeRenewSession);
+
+    let appStateHandle: { remove: () => Promise<void> } | null = null;
+    if (Capacitor.isNativePlatform()) {
+      CapApp.addListener('appStateChange', ({ isActive }) => {
+        if (isActive) maybeRenewSession();
+      })
+        .then((handle) => {
+          appStateHandle = handle;
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      window.removeEventListener('online', maybeRenewSession);
+      appStateHandle?.remove().catch(() => {});
+    };
+  }, [refreshSession]);
 
   useEffect(() => {
     let mounted = true;
