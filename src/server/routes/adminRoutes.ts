@@ -21,7 +21,7 @@ import {
 import { ensureSystemSeeded } from '../../db/seed.ts';
 import { requireAdmin, type AuthRequest } from '../auth.ts';
 import { createNotification, writeAuditLog } from '../audit.ts';
-import { encryptSecret, generateReference, hashPassword } from '../crypto.ts';
+import { encryptSecret, generateReference, hashPassword, isPersistentEncryptionKeyConfigured } from '../crypto.ts';
 import { getPaystackConfig } from '../paymentAdapter.ts';
 import {
   fetchLiveProviderBalance,
@@ -666,6 +666,16 @@ router.put('/api-config', requireAdmin('api_config:manage'), async (req: AuthReq
   }
 
   try {
+    // Never accept a provider secret that would be encrypted with the temporary
+    // process-local fallback. The user must configure a persistent backend key first.
+    if ((parsed.data.apiSecretKey || parsed.data.paystackSecretKey) && !isPersistentEncryptionKeyConfigured()) {
+      res.status(503).json({
+        error: 'Secret keys were not saved. Configure a persistent ENCRYPTION_KEY in the backend runtime, restart the backend, then save the key again.',
+        code: 'PERSISTENT_ENCRYPTION_KEY_REQUIRED',
+      });
+      return;
+    }
+
     const urlCheck = validateProviderBaseUrl(parsed.data.baseUrl);
     if (!urlCheck.valid) {
       res.status(400).json({ error: urlCheck.reason || 'Invalid Hubbu API base URL.' });
