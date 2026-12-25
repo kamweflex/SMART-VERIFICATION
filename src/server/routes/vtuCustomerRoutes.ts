@@ -26,8 +26,24 @@ import {
   loadVirtualPricing,
 } from '../virtualPricing.ts';
 import { checkAndAlertLowProviderBalance } from '../lowBalanceAlert.ts';
+import { ProviderFundingError, reserveProviderFunding, releaseProviderFunding, settleProviderFunding } from '../services/providerFunding.ts';
 
 const router = Router();
+
+// Provider API-user airtime prices are percentages of face value (e.g. 98 means 98%).
+// If the live catalog omits a network's percentage, reserve face value conservatively.
+function megadata4uAirtimeProviderCostKobo(
+  amountNaira: number,
+  network: string,
+  percentages: Record<string, unknown> | null | undefined,
+): number {
+  const raw = percentages?.[network] ?? percentages?.[network.toLowerCase()];
+  const parsed = typeof raw === 'string' ? Number(raw.replace('%', '').trim()) : Number(raw);
+  const percent = Number.isFinite(parsed) && parsed > 0 && parsed <= 100
+    ? parsed
+    : 100;
+  return Math.max(1, Math.round(amountNaira * 100 * percent / 100));
+}
 
 const vtuPurchaseLimiter = createRateLimiter({
   windowMs: 60 * 1000,
@@ -344,13 +360,24 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
   // Resolve authoritative server-side pricing & provider payload from live catalog + admin overrides.
   const pricing = await loadVirtualPricing();
   let chargeKobo = 0;
+  let providerCostKobo = 0;
   let description = '';
   let endpointPath: '/api/data/' | '/api/topup/' | '/api/cablesub/' | '/api/billpayment/' | '/api/epin/';
   let providerPayload: Record<string, unknown>;
   let metaDetails: Record<string, unknown> = { provider: 'megadata4u', serviceType: input.serviceType };
 
   if (input.serviceType === 'airtime') {
+    const airtimeCatalog = await fetchMegadata4uCatalog(false);
+    if (!airtimeCatalog.ok || !airtimeCatalog.catalog) {
+      res.status(502).json({ error: 'Service is temporarily busy. Please try again in a few minutes.' });
+      return;
+    }
     chargeKobo = computeAirtimeSellingPriceKobo(pricing, input.amountNaira);
+    providerCostKobo = megadata4uAirtimeProviderCostKobo(
+      input.amountNaira,
+      input.network,
+      airtimeCatalog.catalog.airtimePercentages,
+    );
     endpointPath = '/api/topup/';
     providerPayload = {
       network: NETWORK_IDS[input.network as VtuNetwork],
@@ -373,6 +400,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       return;
     }
     chargeKobo = computeDataSellingPriceKobo(pricing, input.network, plan.id, plan.priceKobo).priceKobo;
+    providerCostKobo = plan.priceKobo;
     endpointPath = '/api/data/';
     providerPayload = {
       network: NETWORK_IDS[input.network as VtuNetwork],
@@ -407,6 +435,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       return;
     }
     chargeKobo = computeCableSellingPriceKobo(pricing, input.cablename, plan.id, plan.priceKobo).priceKobo;
+    providerCostKobo = plan.priceKobo;
     endpointPath = '/api/cablesub/';
     providerPayload = {
       cablename: CABLE_IDS[input.cablename as CableProvider],
@@ -428,6 +457,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       return;
     }
     chargeKobo = computeElectricitySellingPriceKobo(pricing, input.amountNaira);
+    providerCostKobo = input.amountNaira * 100;
     endpointPath = '/api/billpayment/';
     providerPayload = {
       disco_name: disco.id,
@@ -457,6 +487,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
     }
     const unitKobo = computeExamSellingPriceKobo(pricing, input.examName, exam.priceKobo).priceKobo;
     chargeKobo = unitKobo * input.quantity;
+    providerCostKobo = exam.priceKobo * input.quantity;
     endpointPath = '/api/epin/';
     providerPayload = {
       exam_name: input.examName,
@@ -468,8 +499,33 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
 
   const orderReference = generateReference('WAL');
 
+  // Reserve provider cost first so concurrent orders cannot overspend the admin funding account.
+  try {
+    await reserveProviderFunding({
+      provider: 'megadata4u',
+      purchaseReference: orderReference,
+      amountKobo: providerCostKobo,
+      note: `Customer ${userId} ${input.serviceType} provider cost`,
+    });
+  } catch (error) {
+    if (error instanceof ProviderFundingError && error.message === 'INSUFFICIENT_PROVIDER_FUNDING') {
+      res.status(503).json({ error: 'This service is temporarily unavailable while the provider funding account is replenished. Your customer wallet has not been charged.' });
+      return;
+    }
+    console.error('Provider funding reservation failed:', error instanceof Error ? error.message : 'unknown');
+    res.status(503).json({ error: 'Provider funding could not be safely reserved. Please try again shortly.' });
+    return;
+  }
+
   // Step 1: Atomically lock wallet & reserve debit as pending.
-  const reservation = await db.transaction(async (tx) => {
+  // The wallet transaction's unique idempotency key is the final concurrency guard.
+  // If another request wins the race after the initial lookup, release this request's
+  // provider reservation and return the winner's transaction instead of leaking funds.
+  let reservation:
+    | { ok: false; balanceKobo: number }
+    | { ok: true; walletId: number; txId: number; balanceAfter: number };
+  try {
+    reservation = await db.transaction(async (tx) => {
     const locked = await tx.execute(
       sql`SELECT id, balance_kobo, total_spent_kobo FROM wallets WHERE user_id = ${userId} FOR UPDATE`,
     );
@@ -509,10 +565,48 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       })
       .returning({ id: walletTransactions.id });
 
-    return { ok: true as const, walletId: walletRow.id, txId: txRow.id, balanceAfter: after };
-  });
+      return { ok: true as const, walletId: walletRow.id, txId: txRow.id, balanceAfter: after };
+    });
+  } catch (error) {
+    await releaseProviderFunding(orderReference);
+    const errorDetails = typeof error === 'object' && error !== null
+      ? error as { code?: unknown; cause?: unknown }
+      : {};
+    const nestedError = typeof errorDetails.cause === 'object' && errorDetails.cause !== null
+      ? errorDetails.cause as { code?: unknown }
+      : {};
+    const pgCode = String(errorDetails.code ?? nestedError.code ?? '');
+    if (pgCode === '23505') {
+      const [duplicate] = await db
+        .select({
+          reference: walletTransactions.reference,
+          status: walletTransactions.status,
+          amountKobo: walletTransactions.amountKobo,
+          description: walletTransactions.description,
+          metadataJson: walletTransactions.metadataJson,
+        })
+        .from(walletTransactions)
+        .where(and(eq(walletTransactions.userId, userId), eq(walletTransactions.idempotencyKey, debitIdempotencyKey)))
+        .limit(1);
+      if (duplicate) {
+        res.json({
+          ok: duplicate.status === 'completed',
+          duplicate: true,
+          status: duplicate.status,
+          reference: duplicate.reference,
+          amountKobo: duplicate.amountKobo,
+          description: duplicate.description,
+          metadata: duplicate.metadataJson,
+          message: 'This request was already submitted.',
+        });
+        return;
+      }
+    }
+    throw error;
+  }
 
   if (!reservation.ok) {
+    await releaseProviderFunding(orderReference);
     res.status(402).json({
       error: `Insufficient wallet balance. This order costs ₦${(chargeKobo / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })}, and your balance is ₦${(reservation.balanceKobo / 100).toLocaleString('en-NG', { minimumFractionDigits: 2 })}.`,
     });
@@ -532,6 +626,11 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
   };
 
   if (outcome.state === 'succeeded') {
+    await settleProviderFunding({
+      purchaseReference: orderReference,
+      actorUserId: userId,
+      note: `Confirmed MEGADATA4U ${input.serviceType} purchase`,
+    });
     await db
       .update(walletTransactions)
       .set({ status: 'completed', metadataJson: finalMeta })
@@ -561,6 +660,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
   }
 
   if (outcome.state === 'failed') {
+    await releaseProviderFunding(orderReference);
     const refundBalance = await db.transaction(async (tx) => {
       const locked = await tx.execute(
         sql`SELECT id, balance_kobo, total_spent_kobo FROM wallets WHERE id = ${reservation.walletId} FOR UPDATE`,

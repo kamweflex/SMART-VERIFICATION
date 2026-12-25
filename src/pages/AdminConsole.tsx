@@ -29,6 +29,7 @@ import {
 import { BrandMark } from '../components/BrandMark.tsx';
 import { StatusText } from '../components/StatusText.tsx';
 import { Megadata4uAdminPanel } from '../components/Megadata4uAdminPanel.tsx';
+import { AdminFundingAccountPanel } from '../components/AdminFundingAccountPanel.tsx';
 import { NotificationBellMenu, type BackendNotificationRow } from '../components/NotificationBellMenu.tsx';
 import { SiteOptimizerPanel } from '../components/SiteOptimizerPanel.tsx';
 import { AdminTeamPanel } from '../components/AdminTeamPanel.tsx';
@@ -63,7 +64,7 @@ const MAPPABLE_OPERATIONS: Array<{ key: string; label: string; hint: string }> =
   { key: 'slips.download', label: 'Slips Download (GET)', hint: 'e.g. /slips/download' },
 ];
 
-type AdminTab = 'overview' | 'customers' | 'verifications' | 'pricing' | 'api' | 'finance' | 'logs' | 'megadata4u' | 'optimizer' | 'admins';
+type AdminTab = 'overview' | 'customers' | 'verifications' | 'pricing' | 'api' | 'finance' | 'funding' | 'logs' | 'megadata4u' | 'optimizer' | 'admins';
 
 interface AdminConsoleProps {
   user: UserProfile;
@@ -114,7 +115,21 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     providerName: 'Unconfigured Provider',
   });
   const [dailySeries, setDailySeries] = useState<Array<{ day: string; total: number; succeeded: number; revenue_kobo: number }>>([]);
+  const [adminFundingBalanceKobo, setAdminFundingBalanceKobo] = useState<number | null>(null);
 
+  useEffect(() => {
+    // Only request this privileged summary for admins who can access API configuration.
+    // Avoid expected 403 requests for other administrator roles.
+    if (!user.admin?.permissions?.includes('api_config:manage')) {
+      setAdminFundingBalanceKobo(null);
+      return;
+    }
+    let active = true;
+    apiRequest<{ account: { balance_kobo: number | string } }>('/api/admin/provider-funding/summary')
+      .then((result) => { if (active) setAdminFundingBalanceKobo(Number(result.account.balance_kobo || 0)); })
+      .catch(() => { if (active) setAdminFundingBalanceKobo(null); });
+    return () => { active = false; };
+  }, [user.admin?.permissions]);
   const [customers, setCustomers] = useState<CustomerSummaryRow[]>([]);
   const [customerSearch, setCustomerSearch] = useState('');
   const [customerRoleFilter, setCustomerRoleFilter] = useState<'all' | 'customer' | 'admin'>('all');
@@ -601,6 +616,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     { id: 'megadata4u', label: 'Virtual Purchases', permission: 'api_config:manage', icon: <Activity className="w-4 h-4" /> },
     { id: 'optimizer', label: 'Site Optimizer', permission: 'api_config:manage', icon: <Gauge className="w-4 h-4" /> },
     { id: 'finance', label: 'Finance & Reports', permission: 'finance:manage', icon: <Wallet className="w-4 h-4" /> },
+    { id: 'funding', label: 'Admin Funding Account', permission: 'api_config:manage', icon: <Wallet className="w-4 h-4" /> },
     { id: 'logs', label: 'Audit & API Logs', permission: 'audit:read', icon: <Activity className="w-4 h-4" /> },
     { id: 'admins', label: 'Admins & Roles', permission: 'admins:manage', icon: <UserCog className="w-4 h-4" /> },
   ];
@@ -709,6 +725,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-7xl w-full mx-auto space-y-6">
 
           {tab === 'megadata4u' && hasPermission('api_config:manage') && <Megadata4uAdminPanel />}
+          {tab === 'funding' && hasPermission('api_config:manage') && <AdminFundingAccountPanel />}
           {tab === 'optimizer' && hasPermission('api_config:manage') && <SiteOptimizerPanel />}
           {tab === 'admins' && hasPermission('admins:manage') && (
             <AdminTeamPanel
@@ -740,6 +757,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   <p className="mt-1.5 font-mono text-2xl font-semibold text-emerald-700 tabular-nums">{formatNaira(overview.totalFundedKobo)}</p>
                   <p className="mt-1 text-xs text-slate-500">Liability: {formatNaira(overview.totalWalletLiabilityKobo)}</p>
                 </div>
+                <button type="button" onClick={() => navigateTab("funding")} className="rounded-xl bg-white border border-emerald-200 hover:border-emerald-500 hover:shadow-sm p-4 text-left transition-all">
+                  <p className="text-xs text-slate-500">Admin Funding Account</p>
+                  <p className="mt-1.5 font-mono text-2xl font-semibold text-[#083D1F] tabular-nums">{adminFundingBalanceKobo === null ? "—" : formatNaira(adminFundingBalanceKobo)}</p>
+                  <p className="mt-1 text-xs text-emerald-700">Separate from customer wallets · Manage →</p>
+                </button>
               </div>
 
               {/* Clickable Verification Status Cards */}

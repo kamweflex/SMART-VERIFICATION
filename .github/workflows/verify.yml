@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, "fix/hubbu-nin-bvn-verification"]
+    branches: [main, "fix/hubbu-nin-bvn-verification", "feature/provider-funding-ledger"]
   workflow_dispatch:
 
 permissions:
