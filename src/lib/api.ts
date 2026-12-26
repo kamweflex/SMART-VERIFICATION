@@ -25,8 +25,21 @@ function isRetryableStatus(status: number): boolean {
 
 export function resolveApiUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
-  if (!API_BASE_URL) return path;
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+
+  // Production Cloudflare serves the website and proxies /api/* through its Worker.
+  // Keep API calls same-origin there, even if a stale VITE_API_BASE_URL was set during
+  // a previous build; otherwise slip downloads can bypass the Cloudflare API proxy.
+  if (
+    typeof window !== 'undefined' &&
+    (/^(?:www\.)?smartvarfy\.com\.ng$/i.test(window.location.hostname) ||
+      /\.(?:workers|pages)\.dev$/i.test(window.location.hostname)) &&
+    (normalizedPath === '/api' || normalizedPath.startsWith('/api/'))
+  ) {
+    return normalizedPath;
+  }
+
+  if (!API_BASE_URL) return path;
   return `${API_BASE_URL}${normalizedPath}`;
 }
 

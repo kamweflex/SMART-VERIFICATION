@@ -462,7 +462,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     setFeedback(null);
     setDownloadingSlipRef(reference);
     try {
-      const qs = format === 'receipt' ? '?format=receipt' : '';
+      // Explicitly request the official Hubbu/provider PDF for live slip downloads.
+      // The backend still decides based on each record's environment and owner scope.
+      const qs = format === 'receipt' ? '?format=receipt' : !isMockMode ? '?source=provider' : '';
       const res = await downloadAuthenticatedFile(
         `/api/customer/verifications/${encodeURIComponent(reference)}/slip${qs}`,
         `SmartVarfy-${reference}-${format}.pdf`,
