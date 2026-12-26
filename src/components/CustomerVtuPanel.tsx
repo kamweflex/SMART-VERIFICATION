@@ -781,13 +781,7 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
               </div>
             )}
 
-            {subTab === 'exam' && (
-              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
-                <h3 className="font-display text-lg font-bold">Result Checker PINs are coming soon</h3>
-                <p className="mt-2 text-sm leading-6">WAEC, NECO and NABTEB PIN purchases will be enabled after Megadata4u confirms the official endpoint and response format. This service is not accepting payments yet.</p>
-              </div>
-            )}
-            {subTab === 'exam' && false && (
+            {false && (
               <div className="space-y-4">
                 <div>
                   <label className="text-xs font-semibold text-slate-700">Exam body</label>
