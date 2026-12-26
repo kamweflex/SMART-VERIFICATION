@@ -252,19 +252,6 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [payments, setPayments] = useState<PaymentTransactionItem[]>([]);
   const [gatewayMode, setGatewayMode] = useState<'sandbox_test' | 'live_configured'>('sandbox_test');
   const [gatewayKeyNeedsResave, setGatewayKeyNeedsResave] = useState(false);
-  const [dedicatedAccount, setDedicatedAccount] = useState<{
-    accountName: string | null; accountNumber: string | null; bankName: string | null; status: string; failureReason?: string | null;
-  } | null>(null);
-  const [dvaBvn, setDvaBvn] = useState('');
-  const [dvaLinkedAccount, setDvaLinkedAccount] = useState('');
-  const [dvaLinkedBankCode, setDvaLinkedBankCode] = useState('');
-  const [dvaLinkedBanks, setDvaLinkedBanks] = useState<Array<{ name: string; code: string }>>([]);
-  const [dvaBanksLoading, setDvaBanksLoading] = useState(false);
-  const dvaBanksRequestRef = useRef(false);
-  const [dvaBanksError, setDvaBanksError] = useState('');
-  const [dvaConsent, setDvaConsent] = useState(false);
-  const [dvaLoading, setDvaLoading] = useState(false);
-
 
   const [loadingData, setLoadingData] = useState(false);
   const [activeReceipt, setActiveReceipt] = useState<ReceiptData | null>(null);
@@ -347,11 +334,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const inFlightVerificationKeysRef = useRef<Set<string>>(new Set());
 
   // Wallet funding state (Paystack)
-  const [depositAmount, setDepositAmount] = useState('2000');
+  const [depositAmount, setDepositAmount] = useState('300');
   const [fundingLoading, setFundingLoading] = useState(false);
   const [pendingPaymentRef, setPendingPaymentRef] = useState<string | null>(null);
   const [paystackCheckoutUrl, setPaystackCheckoutUrl] = useState<string | null>(null);
-  const [dvaCopied, setDvaCopied] = useState(false);
 
   const isAllowedPaystackUrl = (url: string | null | undefined): url is string => {
     if (!url) return false;
@@ -416,58 +402,23 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     }
   }, []);
 
-  const loadDvaBanks = useCallback(async () => {
-    if (dvaBanksRequestRef.current) return;
-    dvaBanksRequestRef.current = true;
-    setDvaBanksLoading(true);
-    setDvaBanksError('');
-    try {
-      const bankData = await apiRequest<{ banks: Array<{ name: string; code: string }> }>(
-        '/api/customer/wallet/dedicated-account/banks',
-      );
-      const banks = Array.isArray(bankData.banks)
-        ? bankData.banks.filter((bank) => Boolean(bank.name?.trim() && bank.code?.trim()))
-        : [];
-      if (banks.length === 0) {
-        setDvaLinkedBanks([]);
-        setDvaBanksError('Paystack did not return any Nigerian banks. Please retry in a moment.');
-        return;
-      }
-      setDvaLinkedBanks(banks);
-    } catch (err) {
-      setDvaLinkedBanks([]);
-      setDvaBanksError(err instanceof Error ? err.message : 'Could not load Nigerian banks from Paystack.');
-    } finally {
-      dvaBanksRequestRef.current = false;
-      setDvaBanksLoading(false);
-    }
-  }, []);
-
   const loadWallet = useCallback(async () => {
     try {
       const data = await apiRequest<{
         wallet: WalletSummary;
         transactions: WalletTransactionItem[];
         payments: PaymentTransactionItem[];
-        dedicatedAccount: { accountName: string | null; accountNumber: string | null; bankName: string | null; status: string; failureReason?: string | null } | null;
         gateway: { mode: 'sandbox_test' | 'live_configured'; provider: string; keyNeedsResave?: boolean };
       }>('/api/customer/wallet');
       setWallet(data.wallet);
       setWalletTx(data.transactions);
       setPayments(data.payments);
-      setDedicatedAccount(data.dedicatedAccount || null);
       setGatewayMode(data.gateway.mode);
       setGatewayKeyNeedsResave(Boolean(data.gateway.keyNeedsResave));
-      if (data.gateway.mode === 'live_configured') {
-        await loadDvaBanks();
-      } else {
-        setDvaLinkedBanks([]);
-        setDvaBanksError('');
-      }
     } catch (err) {
       setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Could not load wallet.' });
     }
-  }, [loadDvaBanks]);
+  }, []);
 
   useEffect(() => {
     loadDashboard();
@@ -806,9 +757,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const handleInitFunding = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    const amount = Number(depositAmount);
+    if (!Number.isFinite(amount) || amount < 300) {
+      setFeedback({ kind: 'error', text: 'Minimum wallet deposit is ₦300.' });
+      return;
+    }
     setFundingLoading(true);
     try {
-      const amount = Number(depositAmount);
       const res = await apiRequest<{
         payment: PaymentTransactionItem;
         authorizationUrl?: string | null;
@@ -965,61 +920,6 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       }
     }
   }, [tab, gatewayMode, payments.length, handleReconcilePendingPaystack]);
-
-  const handleCopyDvaAccount = async (accountNumber: string) => {
-    try {
-      await navigator.clipboard.writeText(accountNumber);
-      setDvaCopied(true);
-      window.setTimeout(() => setDvaCopied(false), 2000);
-    } catch {
-      setFeedback({ kind: 'error', text: 'Unable to copy account number. Please select and copy it manually.' });
-    }
-  };
-
-  const handleRequestDedicatedAccount = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!dvaConsent) {
-      setFeedback({ kind: 'error', text: 'Please confirm consent before sending your BVN to Paystack.' });
-      return;
-    }
-    if (!/^\d{11}$/.test(dvaBvn)) {
-      setFeedback({ kind: 'error', text: 'Enter a valid 11-digit BVN (not NIN).' });
-      return;
-    }
-    if (!/^\d{10}$/.test(dvaLinkedAccount)) {
-      setFeedback({ kind: 'error', text: 'Enter the 10-digit bank account linked to your BVN.' });
-      return;
-    }
-    if (!dvaLinkedBankCode) {
-      setFeedback({ kind: 'error', text: 'Select the bank where your existing BVN-linked account is held.' });
-      return;
-    }
-    setDvaLoading(true);
-    try {
-      const result = await apiRequest<{ status?: string; message: string; account?: typeof dedicatedAccount }>(
-        '/api/customer/wallet/dedicated-account/request',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            bvn: dvaBvn,
-            accountNumber: dvaLinkedAccount,
-            bankCode: dvaLinkedBankCode,
-            consentAccepted: true,
-          }),
-        },
-      );
-      setDvaBvn('');
-      setDvaLinkedAccount('');
-      setDvaLinkedBankCode('');
-      setDvaConsent(false);
-      setFeedback({ kind: 'success', text: result.message });
-      await loadWallet();
-    } catch (err) {
-      setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Unable to request a dedicated bank account.' });
-    } finally {
-      setDvaLoading(false);
-    }
-  };
 
   const handleConfirmSandboxPayment = async (ref: string) => {
     setFundingLoading(true);
@@ -2938,97 +2838,20 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 </div>
               </div>
 
-              <div className="rounded-2xl bg-white border border-slate-200 p-6 space-y-4">
-                <div>
-                  <h2 className="font-display text-lg font-bold text-[#083D1F]">Dedicated Bank Transfer Account</h2>
-                  <p className="mt-1 text-xs text-slate-600">Request a personal bank account for wallet deposits. Transfer directly from any bank; SmartVarfy credits your wallet only after Paystack confirms the transfer.</p>
-                </div>
-                {dedicatedAccount?.status === 'active' && dedicatedAccount.accountNumber ? (
-                  <div className="rounded-xl bg-[#EEF6F1] border border-[#C6E0D0] p-4 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <p className="text-xs font-semibold text-[#083D1F]">Your dedicated transfer account</p>
-                        <p className="text-xs text-slate-600">{dedicatedAccount.bankName || 'Bank'} · {dedicatedAccount.accountName || 'Account name'}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyDvaAccount(dedicatedAccount.accountNumber!)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0D5C2F] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0A4B26]"
-                      >
-                        {dvaCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                        {dvaCopied ? 'Copied' : 'Copy Account'}
-                      </button>
-                    </div>
-                    <p className="font-mono text-2xl font-bold tracking-wide text-[#083D1F]">{dedicatedAccount.accountNumber}</p>
-                    <p className="text-[11px] text-slate-600">Transfer to this account from any bank app anytime to fund your wallet automatically.</p>
-                  </div>
-                ) : dedicatedAccount?.status === 'pending' ? (
-                  <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900">
-                    <span>Your virtual account is pending Paystack confirmation. Please do not submit another request.</span>
-                    <button
-                      type="button"
-                      onClick={() => loadWallet()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 shrink-0"
-                    >
-                      <RefreshCw className="w-3.5 h-3.5" /> Refresh Status
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    {gatewayMode !== 'live_configured' ? (
-                      <p className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900">Dedicated accounts require an enabled live Paystack account. Sandbox mode cannot issue real bank account numbers.</p>
-                    ) : (
-                      <form onSubmit={handleRequestDedicatedAccount} className="space-y-3">
-                        <div className="space-y-3">
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">BVN (11 digits, not NIN)</label>
-                            <input required inputMode="numeric" maxLength={11} autoComplete="off" value={dvaBvn} onChange={(e) => setDvaBvn(e.target.value.replace(/\D/g, '').slice(0, 11))} placeholder="Enter your 11-digit BVN" className="w-full rounded-xl border border-slate-300 px-3 py-3 font-mono text-sm" />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">Existing bank account number linked to this BVN</label>
-                            <input required inputMode="numeric" maxLength={10} autoComplete="off" value={dvaLinkedAccount} onChange={(e) => setDvaLinkedAccount(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="10-digit account number" className="w-full rounded-xl border border-slate-300 px-3 py-3 font-mono text-sm" />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">Your existing bank (for BVN verification)</label>
-                            <select required value={dvaLinkedBankCode} onFocus={() => { if (dvaLinkedBanks.length === 0 && !dvaBanksLoading) void loadDvaBanks(); }} onChange={(e) => setDvaLinkedBankCode(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm">
-                              <option value="">{dvaBanksLoading ? "Loading Nigerian banks from Paystack…" : "Select the bank linked to your BVN"}</option>
-                              {dvaLinkedBanks.map((bank) => <option key={bank.code} value={bank.code}>{bank.name}</option>)}
-                            </select>
-                            {dvaBanksError && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-red-700"><span>{dvaBanksError}</span><button type="button" onClick={() => void loadDvaBanks()} className="font-semibold underline" disabled={dvaBanksLoading}>{dvaBanksLoading ? "Loading…" : "Retry bank list"}</button></div>}
-                            <p className="mt-1.5 text-xs text-slate-500">Banks are fetched live from Paystack’s Nigerian bank directory; no bank names or codes are hardcoded. This is only for identity verification. Paystack will automatically assign the separate account you receive deposits into.</p>
-                          </div>
-                          <p className="text-xs text-slate-500">Your SmartVarfy profile name, email and phone are sent to Paystack. SmartVarfy does not store your BVN or linked bank account details.</p>
-                        </div>
-                        <label className="flex items-start gap-2 text-xs text-slate-700">
-                          <input type="checkbox" checked={dvaConsent} onChange={(e) => setDvaConsent(e.target.checked)} className="mt-0.5" />
-                          <span>I authorize SmartVarfy to send my BVN securely to Paystack to verify my identity and generate a dedicated virtual account. SmartVarfy does not store my BVN or linked bank account number.</span>
-                        </label>
-                        <button type="submit" disabled={dvaLoading || !/^\d{11}$/.test(dvaBvn) || !/^\d{10}$/.test(dvaLinkedAccount) || !dvaLinkedBankCode || !dvaConsent} className="px-5 py-3 rounded-xl bg-[#0D5C2F] text-white text-sm font-semibold disabled:opacity-60 hover:bg-[#0A4B26]">
-                          {dvaLoading ? 'Generating account…' : 'Generate Virtual Account'}
-                        </button>
-                      </form>
-                    )}
-                  </>
-                )}
-                {dedicatedAccount?.status === 'failed' && dedicatedAccount.failureReason && (
-                  <p className="text-xs text-red-700">{dedicatedAccount.failureReason}</p>
-                )}
-              </div>
-
-              <div className="rounded-2xl bg-white border border-slate-200 p-6">
-                <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-6 shadow-sm">
+                <div className="flex items-center gap-3">
+                  <CreditCard className="w-5 h-5 text-[#0D5C2F] shrink-0" />
                   <div>
-                    <h2 className="font-display text-lg font-bold text-[#083D1F]">Fund Wallet with Paystack</h2>
+                    <h2 className="font-display text-base font-bold text-[#083D1F]">Fund Wallet</h2>
                     <p className="mt-1 text-xs text-slate-600">
-                      Payments are processed exclusively via Paystack ·{' '}
+                      Add money securely with Paystack. Minimum deposit: ₦300.{' '}
                       {gatewayKeyNeedsResave
-                        ? 'Paystack Secret Key needs re-saving after server restart.'
+                        ? 'Paystack setup needs attention.'
                         : gatewayMode === 'sandbox_test'
-                          ? 'Sandbox mode active until a Paystack Secret Key is saved.'
-                          : 'Live Paystack checkout and automatic server verification active.'}
+                          ? 'Test mode is active.'
+                          : 'Secure checkout and automatic payment verification are active.'}
                     </p>
                   </div>
-                  <CreditCard className="w-5 h-5 text-[#0D5C2F]" />
                 </div>
 
                 {gatewayKeyNeedsResave && (
@@ -3040,28 +2863,40 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   </div>
                 )}
 
-                <form onSubmit={handleInitFunding} className="mt-5 flex flex-col sm:flex-row gap-3">
+                <form onSubmit={handleInitFunding} className="mt-4 space-y-3">
                   <input
                     type="number"
-                    min={500}
+                    min={300}
                     max={5000000}
                     step={100}
                     required
                     value={depositAmount}
                     onChange={(e) => setDepositAmount(e.target.value)}
-                    placeholder="Amount in NGN (min 500)"
-                    className="flex-1 rounded-xl border border-slate-300 px-3.5 py-3 font-mono text-sm focus:border-[#0D5C2F] focus:outline-none"
+                    placeholder="Enter amount (minimum ₦300)"
+                    className="w-full rounded-xl border border-slate-300 px-4 py-3 font-mono text-lg font-semibold focus:border-[#0D5C2F] focus:outline-none"
                   />
+                  <div className="grid grid-cols-4 gap-2">
+                    {[300, 500, 1000, 2000].map((amount) => (
+                      <button
+                        key={amount}
+                        type="button"
+                        onClick={() => setDepositAmount(String(amount))}
+                        className={`rounded-lg border px-2 py-2 text-xs font-semibold transition-colors ${Number(depositAmount) === amount ? 'border-[#0D5C2F] bg-[#EEF6F1] text-[#0D5C2F]' : 'border-slate-200 bg-white text-slate-600 hover:border-[#0D5C2F]'}`}
+                      >
+                        ₦{amount.toLocaleString('en-NG')}
+                      </button>
+                    ))}
+                  </div>
                   <button
                     type="submit"
                     disabled={fundingLoading}
-                    className="px-6 py-3 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white whitespace-nowrap min-h-[48px]"
+                    className="w-full px-5 py-3 rounded-xl bg-[#0D5C2F] hover:bg-[#0A4B26] disabled:opacity-60 text-sm font-semibold text-white min-h-[48px]"
                   >
                     {fundingLoading
                       ? 'Initializing…'
                       : gatewayMode === 'live_configured'
-                        ? 'Pay with Paystack'
-                        : 'Initialize Sandbox Deposit'}
+                        ? 'Continue to Paystack'
+                        : 'Start Test Deposit'}
                   </button>
                 </form>
 
