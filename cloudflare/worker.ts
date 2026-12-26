@@ -5,78 +5,13 @@ interface Env {
 
 const HIGH_TRAFFIC_MESSAGE = "High traffic, please try again in a few seconds";
 const RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
-const MAX_REQUESTS_PER_MINUTE = 10;
-const THROTTLE_WINDOW_MS = 60_000;
-const MAX_QUEUE_SIZE = 50;
-
-interface QueueJob<T> {
-  run: () => Promise<T>;
-  resolve: (value: T) => void;
-  reject: (reason?: unknown) => void;
-}
-
-// Per-isolate in-memory sliding-window throttle (max 10 upstream calls / minute)
-const requestTimestamps: number[] = [];
-const pendingQueue: Array<QueueJob<Response>> = [];
-let drainingQueue = false;
-
-// Deduplicate simultaneous identical in-flight verification requests inside this isolate
+// Deduplicate simultaneous identical in-flight verification requests inside this isolate.
+// Durable traffic controls belong at the edge/backend limiter, not in a per-isolate queue
+// that makes unrelated customers wait behind one another.
 const inFlightVerifications = new Map<string, Promise<Response>>();
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function pruneWindow(now: number): void {
-  while (requestTimestamps.length > 0 && now - requestTimestamps[0] >= THROTTLE_WINDOW_MS) {
-    requestTimestamps.shift();
-  }
-}
-
-function drainQueue(): void {
-  if (drainingQueue) return;
-  drainingQueue = true;
-
-  const step = async (): Promise<void> => {
-    while (pendingQueue.length > 0) {
-      const now = Date.now();
-      pruneWindow(now);
-
-      if (requestTimestamps.length >= MAX_REQUESTS_PER_MINUTE) {
-        const waitMs = Math.max(50, THROTTLE_WINDOW_MS - (now - requestTimestamps[0]) + 25);
-        await sleep(waitMs);
-        continue;
-      }
-
-      const job = pendingQueue.shift();
-      if (!job) break;
-      requestTimestamps.push(Date.now());
-      // Run upstream call without blocking the next slot once dispatched inside the window
-      job.run().then(job.resolve, job.reject);
-    }
-    drainingQueue = false;
-  };
-
-  void step();
-}
-
-function enqueueThrottled(run: () => Promise<Response>): Promise<Response> {
-  const now = Date.now();
-  pruneWindow(now);
-
-  if (requestTimestamps.length < MAX_REQUESTS_PER_MINUTE && pendingQueue.length === 0) {
-    requestTimestamps.push(now);
-    return run();
-  }
-
-  if (pendingQueue.length >= MAX_QUEUE_SIZE) {
-    return Promise.resolve(jsonError(HIGH_TRAFFIC_MESSAGE, 429, { "x-sv-retries-exhausted": "1" }));
-  }
-
-  return new Promise<Response>((resolve, reject) => {
-    pendingQueue.push({ run, resolve, reject });
-    drainQueue();
-  });
 }
 
 function jsonError(message: string, status: number, extraHeaders: Record<string, string> = {}): Response {
@@ -207,11 +142,9 @@ export default {
       const isPublicServices = incoming.pathname === "/api/services";
       const method = request.method.toUpperCase();
       const isVtuPurchase = method === "POST" && incoming.pathname === "/api/customer/vtu/purchase";
-      const isThrottledVerification =
-        (method === "POST" && incoming.pathname === "/api/customer/verifications") ||
-        incoming.pathname.startsWith("/api/v1/");
-
-      // Never throttle or delay health probes, Paystack webhooks, login/session routes, service catalog reads, or VTU purchases.
+      // Never delay health probes, Paystack webhooks, login/session routes, service catalog reads, or VTU purchases.
+      // Per-isolate global queues are intentionally avoided: one customer's traffic must not
+      // hold unrelated users' NIN/VTU/API calls. Endpoint-specific backend limiters remain active.
       // Never auto-retry VTU purchase POSTs to prevent duplicate upstream orders.
       if (isHealth || isWebhook || isAuth || isPublicServices || isVtuPurchase) {
         const directRequest = new Request(target.toString(), {
@@ -248,9 +181,7 @@ export default {
         (Boolean(isVerificationPost) && hasVerificationIdempotencyKey);
 
       const executeUpstream = () =>
-        isThrottledVerification
-          ? enqueueThrottled(() => fetchWithRetry(target.toString(), method, headers, bodyBuffer, retrySafe))
-          : fetchWithRetry(target.toString(), method, headers, bodyBuffer, retrySafe);
+        fetchWithRetry(target.toString(), method, headers, bodyBuffer, retrySafe);
 
       // Collapse simultaneous duplicate verification POSTs inside the same isolate
       if (isVerificationPost) {
