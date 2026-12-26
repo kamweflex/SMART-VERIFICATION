@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, count, eq, gt } from 'drizzle-orm';
+import { and, count, eq, gt, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/index.ts';
 import { admins, notifications, sessions, users, wallets } from '../../db/schema.ts';
@@ -121,7 +121,14 @@ router.post('/claim-admin', authLimiter, async (req, res) => {
     }
 
     const envPasscode = process.env['ADMIN_SETUP_PASSWORD']?.trim();
-    if (envPasscode && !safeTimingEqual(parsed.data.setupPasscode, envPasscode)) {
+    if (!envPasscode) {
+      res.status(503).json({
+        error: 'Initial administrator setup is disabled until ADMIN_SETUP_PASSWORD is configured securely on the server.',
+        code: 'ADMIN_BOOTSTRAP_NOT_CONFIGURED',
+      });
+      return;
+    }
+    if (!safeTimingEqual(parsed.data.setupPasscode, envPasscode)) {
       res.status(403).json({ error: 'Invalid admin setup passcode.' });
       return;
     }
@@ -131,6 +138,9 @@ router.post('/claim-admin', authLimiter, async (req, res) => {
     const passwordHash = await hashPassword(parsed.data.password);
 
     const createdUser = await db.transaction(async (tx) => {
+      // Serialize concurrent first-admin claims. Without a transaction-scoped lock,
+      // two simultaneous requests could both observe zero administrators.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(82477101)`);
       const [{ value: existingAdmins }] = await tx.select({ value: count() }).from(admins);
       if (Number(existingAdmins) > 0) {
         return { error: 'Administrator account has already been configured. Please sign in.' as const };
