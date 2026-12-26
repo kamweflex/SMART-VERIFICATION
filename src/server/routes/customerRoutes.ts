@@ -1422,7 +1422,7 @@ router.post('/customer/wallet/dedicated-account/request', requireAuth, async (re
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Select a transfer bank, enter a valid 11-digit BVN, and confirm consent.' });
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Enter a valid 11-digit BVN and confirm consent.' });
     return;
   }
 
