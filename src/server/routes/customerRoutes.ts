@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/index.ts';
 import {
@@ -1533,48 +1533,6 @@ router.post('/customer/wallet/initialize-funding', requireAuth, async (req: Auth
     res.status(500).json({ error: 'Unable to initialize wallet funding.' });
   }
 });
-
-// Settle an inbound transfer sent to a customer's active Paystack dedicated account.
-export async function settleDedicatedAccountTransfer(params: {
-  accountNumber: string;
-  reference: string;
-  amountKobo: number;
-  currency: string;
-  gatewayReference: string;
-  webhookEventId: string;
-}): Promise<{ settled: boolean; duplicate?: boolean; error?: string }> {
-  if (!/^\d{10}$/.test(params.accountNumber) || !params.reference || !Number.isSafeInteger(params.amountKobo) || params.amountKobo <= 0 || params.currency !== 'NGN') {
-    return { settled: false, error: 'Invalid dedicated-account transfer details.' };
-  }
-  const [account] = await db.select().from(dedicatedVirtualAccounts)
-    .where(and(eq(dedicatedVirtualAccounts.accountNumber, params.accountNumber), eq(dedicatedVirtualAccounts.status, 'active')))
-    .limit(1);
-  if (!account) return { settled: false, error: 'No active customer account matches the receiving account number.' };
-  const [wallet] = await db.select().from(wallets).where(eq(wallets.userId, account.userId)).limit(1);
-  if (!wallet) return { settled: false, error: 'Customer wallet was not found.' };
-
-  await db.insert(paymentTransactions).values({
-    userId: account.userId,
-    walletId: wallet.id,
-    reference: params.reference,
-    gateway: 'paystack',
-    gatewayReference: params.gatewayReference,
-    amountKobo: params.amountKobo,
-    currency: 'NGN',
-    status: 'pending',
-    webhookVerified: false,
-  }).onConflictDoNothing({ target: paymentTransactions.reference });
-
-  return settleVerifiedPayment({
-    reference: params.reference,
-    webhookEventId: params.webhookEventId,
-    gatewayReference: params.gatewayReference,
-    rawStatusRedacted: 'webhook:paystack:dedicated_nuban:success',
-    expectedUserId: account.userId,
-    expectedAmountKobo: params.amountKobo,
-    expectedGateway: 'paystack',
-  });
-}
 
 // Shared atomic idempotent wallet crediting helper (called by webhook & sandbox test confirm)
 export async function settleVerifiedPayment(params: {
