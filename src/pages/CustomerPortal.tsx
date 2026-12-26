@@ -243,8 +243,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [recentVerifications, setRecentVerifications] = useState<VerificationHistoryItem[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [history, setHistory] = useState<VerificationHistoryItem[]>([]);
-  const [successHistoryFilter, setSuccessHistoryFilter] = useState<'ALL' | 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
-  const [failedHistoryFilter, setFailedHistoryFilter] = useState<'ALL' | 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
+  const [successHistoryFilter, setSuccessHistoryFilter] = useState<'ALL' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
+  const [failedHistoryFilter, setFailedHistoryFilter] = useState<'ALL' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
   const [activeHistorySection, setActiveHistorySection] = useState<'successful' | 'failed'>('successful');
   const [walletTx, setWalletTx] = useState<WalletTransactionItem[]>([]);
   const [payments, setPayments] = useState<PaymentTransactionItem[]>([]);
@@ -1127,15 +1127,13 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const persRecent = history.filter((h) => h.serviceCode === 'nin_personalisation').slice(0, 15);
 
   const filterHistoryForSection = (
-    filter: 'ALL' | 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION',
+    filter: 'ALL' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION',
     section: 'successful' | 'failed',
   ) => history.filter((h) => {
     // Keep each section status-specific so records never appear in the wrong section.
     if (section === 'successful' && h.status !== 'succeeded') return false;
     if (section === 'failed' && h.status !== 'failed') return false;
-    if (filter === 'PENDING') return h.status === 'pending' || h.status === 'processing' || h.status === 'needs_reconciliation';
-    if (filter === 'SUCCEEDED' || filter === 'SLIPS') return h.status === 'succeeded';
-    if (filter === 'FAILED') return h.status === 'failed';
+    if (filter === 'SLIPS') return h.status === 'succeeded' && !isSlipExpired(h.retentionExpiresAt);
     if (filter === 'PERSONALISATION') return h.serviceCode === 'nin_personalisation';
     if (filter === 'IPE') return h.serviceCode === 'ipe_clearance';
     if (filter === 'NIN') return h.serviceCategory === 'NIN';
@@ -1151,10 +1149,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     const rows = filterHistoryForSection(filter, section);
     const filters = [
       { id: 'ALL', label: 'All History' },
-      { id: 'PENDING', label: 'Pending' },
-      { id: 'SUCCEEDED', label: 'Succeeded' },
-      { id: 'FAILED', label: 'Failed' },
-      { id: 'SLIPS', label: 'Completed Slips' },
+      ...(isSuccessful ? [{ id: 'SLIPS', label: 'Completed Slips' }] : []),
       { id: 'NIN', label: 'NIN & Slips' },
       { id: 'BVN', label: 'BVN' },
       { id: 'CAC', label: 'CAC' },
