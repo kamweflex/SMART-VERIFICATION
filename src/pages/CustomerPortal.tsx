@@ -259,6 +259,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [dvaLinkedAccount, setDvaLinkedAccount] = useState('');
   const [dvaLinkedBankCode, setDvaLinkedBankCode] = useState('');
   const [dvaLinkedBanks, setDvaLinkedBanks] = useState<Array<{ name: string; code: string }>>([]);
+  const [dvaBanksLoading, setDvaBanksLoading] = useState(false);
+  const [dvaBanksError, setDvaBanksError] = useState('');
   const [dvaConsent, setDvaConsent] = useState(false);
   const [dvaLoading, setDvaLoading] = useState(false);
 
@@ -413,6 +415,31 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     }
   }, []);
 
+  const loadDvaBanks = useCallback(async () => {
+    if (dvaBanksLoading) return;
+    setDvaBanksLoading(true);
+    setDvaBanksError('');
+    try {
+      const bankData = await apiRequest<{ banks: Array<{ name: string; code: string }> }>(
+        '/api/customer/wallet/dedicated-account/banks',
+      );
+      const banks = Array.isArray(bankData.banks)
+        ? bankData.banks.filter((bank) => Boolean(bank.name?.trim() && bank.code?.trim()))
+        : [];
+      if (banks.length === 0) {
+        setDvaLinkedBanks([]);
+        setDvaBanksError('Paystack did not return any Nigerian banks. Please retry in a moment.');
+        return;
+      }
+      setDvaLinkedBanks(banks);
+    } catch (err) {
+      setDvaLinkedBanks([]);
+      setDvaBanksError(err instanceof Error ? err.message : 'Could not load Nigerian banks from Paystack.');
+    } finally {
+      setDvaBanksLoading(false);
+    }
+  }, [dvaBanksLoading]);
+
   const loadWallet = useCallback(async () => {
     try {
       const data = await apiRequest<{
@@ -429,17 +456,15 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       setGatewayMode(data.gateway.mode);
       setGatewayKeyNeedsResave(Boolean(data.gateway.keyNeedsResave));
       if (data.gateway.mode === 'live_configured') {
-        try {
-          const bankData = await apiRequest<{ banks: Array<{ name: string; code: string }> }>('/api/customer/wallet/dedicated-account/banks');
-          setDvaLinkedBanks(bankData.banks);
-        } catch {
-          setDvaLinkedBanks([]);
-        }
+        await loadDvaBanks();
+      } else {
+        setDvaLinkedBanks([]);
+        setDvaBanksError('');
       }
     } catch (err) {
       setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Could not load wallet.' });
     }
-  }, []);
+  }, [loadDvaBanks]);
 
   useEffect(() => {
     loadDashboard();
@@ -2962,11 +2987,12 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                           </div>
                           <div>
                             <label className="block text-xs font-semibold text-slate-700 mb-1.5">Your existing bank (for BVN verification)</label>
-                            <select required value={dvaLinkedBankCode} onChange={(e) => setDvaLinkedBankCode(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm">
-                              <option value="">Select the bank linked to your BVN</option>
+                            <select required value={dvaLinkedBankCode} onFocus={() => { if (dvaLinkedBanks.length === 0 && !dvaBanksLoading) void loadDvaBanks(); }} onChange={(e) => setDvaLinkedBankCode(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm">
+                              <option value="">{dvaBanksLoading ? "Loading Nigerian banks from Paystack…" : "Select the bank linked to your BVN"}</option>
                               {dvaLinkedBanks.map((bank) => <option key={bank.code} value={bank.code}>{bank.name}</option>)}
                             </select>
-                            <p className="mt-1.5 text-xs text-slate-500">This is only for identity verification. Paystack will automatically assign the separate account you receive deposits into.</p>
+                            {dvaBanksError && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-red-700"><span>{dvaBanksError}</span><button type="button" onClick={() => void loadDvaBanks()} className="font-semibold underline" disabled={dvaBanksLoading}>{dvaBanksLoading ? "Loading…" : "Retry bank list"}</button></div>}
+                            <p className="mt-1.5 text-xs text-slate-500">Banks are fetched live from Paystack’s Nigerian bank directory; no bank names or codes are hardcoded. This is only for identity verification. Paystack will automatically assign the separate account you receive deposits into.</p>
                           </div>
                           <p className="text-xs text-slate-500">Your SmartVarfy profile name, email and phone are sent to Paystack. SmartVarfy does not store your BVN or linked bank account details.</p>
                         </div>
