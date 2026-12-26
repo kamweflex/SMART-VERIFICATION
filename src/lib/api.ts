@@ -79,13 +79,28 @@ export async function apiRequest<T = unknown>(
   const method = (options.method || 'GET').toUpperCase();
   const isMutation = method !== 'GET' && method !== 'HEAD';
   const isLogout = path.includes('/auth/logout');
-  const isIdempotentPost = path.includes('/customer/verifications');
-  const maxRetries =
+  const isVerificationPost =
+    method === 'POST' &&
+    (path.split('?')[0] === '/api/customer/verifications' ||
+      path.split('?')[0] === '/customer/verifications');
+  let hasVerificationIdempotencyKey = false;
+  if (isVerificationPost && typeof options.body === 'string') {
+    try {
+      const body = JSON.parse(options.body);
+      hasVerificationIdempotencyKey =
+        typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim().length >= 8;
+    } catch {
+      hasVerificationIdempotencyKey = false;
+    }
+  }
+  // Caller-supplied retry counts must never override mutation safety.
+  // Only safe reads and verification POSTs with an idempotency key may retry.
+  const retryEligible = !isMutation || (isVerificationPost && hasVerificationIdempotencyKey);
+  const requestedRetries =
     retryOptions.retries !== undefined
       ? Math.max(0, Math.min(retryOptions.retries, RETRY_DELAYS_MS.length))
-      : !isMutation || isIdempotentPost
-        ? RETRY_DELAYS_MS.length
-        : 0;
+      : RETRY_DELAYS_MS.length;
+  const maxRetries = retryEligible ? requestedRetries : 0;
 
   const finishActivity = beginButtonActivity({
     isMutation,
