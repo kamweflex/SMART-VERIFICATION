@@ -231,7 +231,7 @@ export async function getPaystackBanks(secretKey: string): Promise<
 > {
   const result = await paystackDvaRequest<Array<{ name?: string; code?: string; active?: boolean; country?: string }>>(
     secretKey,
-    '/bank?country=nigeria&perPage=200',
+    '/bank?country=nigeria&currency=NGN&perPage=100',
     'GET',
   );
   if (!result.ok) return result;
