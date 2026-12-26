@@ -260,6 +260,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [dvaLinkedBankCode, setDvaLinkedBankCode] = useState('');
   const [dvaLinkedBanks, setDvaLinkedBanks] = useState<Array<{ name: string; code: string }>>([]);
   const [dvaBanksLoading, setDvaBanksLoading] = useState(false);
+  const dvaBanksRequestRef = useRef(false);
   const [dvaBanksError, setDvaBanksError] = useState('');
   const [dvaConsent, setDvaConsent] = useState(false);
   const [dvaLoading, setDvaLoading] = useState(false);
@@ -416,7 +417,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   }, []);
 
   const loadDvaBanks = useCallback(async () => {
-    if (dvaBanksLoading) return;
+    if (dvaBanksRequestRef.current) return;
+    dvaBanksRequestRef.current = true;
     setDvaBanksLoading(true);
     setDvaBanksError('');
     try {
@@ -436,9 +438,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       setDvaLinkedBanks([]);
       setDvaBanksError(err instanceof Error ? err.message : 'Could not load Nigerian banks from Paystack.');
     } finally {
+      dvaBanksRequestRef.current = false;
       setDvaBanksLoading(false);
     }
-  }, [dvaBanksLoading]);
+  }, []);
 
   const loadWallet = useCallback(async () => {
     try {
