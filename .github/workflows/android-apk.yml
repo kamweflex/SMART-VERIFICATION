@@ -1,17 +1,8 @@
 name: Build Android APK
 
 on:
+  # Build APKs only when explicitly requested; website fixes must not trigger Android builds.
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'public/**'
-      - 'android/**'
-      - 'capacitor.config.json'
-      - 'package.json'
-      - 'bun.lock'
-      - '.github/workflows/android-apk.yml'
 
 permissions:
   contents: write
