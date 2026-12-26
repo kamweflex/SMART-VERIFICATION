@@ -109,7 +109,8 @@ router.get('/bootstrap-status', async (_req, res) => {
   }
 });
 
-// One-time initial Super Admin claim (locks permanently once first admin exists)
+// One-time initial Super Admin claim. An environment passcode may protect the initial claim,
+// but must never reopen this public endpoint after an administrator already exists.
 router.post('/claim-admin', authLimiter, async (req, res) => {
   try {
     await ensureSystemSeeded();
@@ -131,7 +132,7 @@ router.post('/claim-admin', authLimiter, async (req, res) => {
 
     const createdUser = await db.transaction(async (tx) => {
       const [{ value: existingAdmins }] = await tx.select({ value: count() }).from(admins);
-      if (Number(existingAdmins) > 0 && !envPasscode) {
+      if (Number(existingAdmins) > 0) {
         return { error: 'Administrator account has already been configured. Please sign in.' as const };
       }
 
