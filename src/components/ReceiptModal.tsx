@@ -249,6 +249,31 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ receipt, onClose }) 
     }
   };
 
+  const handleDownloadSmartVarfySlip = async () => {
+    setDownloadMsg(null);
+    setDownloading(true);
+    try {
+      const url =
+        receipt.smartVarfySlipDownloadUrl ||
+        `/api/customer/verifications/${encodeURIComponent(receipt.reference)}/slip?source=generated`;
+      const result = await downloadAuthenticatedFile(
+        url,
+        `SmartVarfy-${receipt.reference}-verification-record.pdf`,
+      );
+      setDownloadMsg({
+        kind: 'success',
+        text: `Downloaded SmartVarfy-generated verification record (${result.filename}). This is a platform-generated record, not the original Hubbu/NIMC PDF.`,
+      });
+    } catch (err) {
+      setDownloadMsg({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to generate the SmartVarfy verification PDF right now.',
+      });
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   const handleDownloadReceiptPdf = async () => {
     setDownloadMsg(null);
     setDownloading(true);
@@ -448,13 +473,24 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ receipt, onClose }) 
                       <p className="mt-0.5 text-amber-900">{previewError}</p>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={loadOfficialSlipPreview}
-                    className="px-3.5 py-2 rounded-lg bg-[#0D5C2F] text-white font-semibold whitespace-nowrap self-start sm:self-auto"
-                  >
-                    Retry Slip
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={loadOfficialSlipPreview}
+                      disabled={previewLoading || downloading}
+                      className="px-3.5 py-2 rounded-lg bg-[#0D5C2F] text-white font-semibold whitespace-nowrap self-start sm:self-auto disabled:opacity-60"
+                    >
+                      Retry Official Slip
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadSmartVarfySlip}
+                      disabled={downloading}
+                      className="px-3.5 py-2 rounded-lg border border-[#0D5C2F] bg-white text-[#083D1F] font-semibold whitespace-nowrap self-start sm:self-auto disabled:opacity-60"
+                    >
+                      {downloading ? 'Preparing PDF…' : 'Download SmartVarfy Slip (PDF)'}
+                    </button>
+                  </div>
                 </div>
               )}
 
