@@ -16,6 +16,10 @@ interface RawBodyRequest {
 router.post('/payments', async (req, res) => {
   try {
     const paystack = await getPaystackConfig();
+    if (process.env['NODE_ENV'] === 'production' && paystack.mode !== 'live_configured') {
+      res.status(503).json({ error: 'Live Paystack credentials are required to accept production payment webhooks.' });
+      return;
+    }
     if (!paystack.webhookSecret) {
       res.status(503).json({ error: 'Paystack secret key is not configured.' });
       return;
