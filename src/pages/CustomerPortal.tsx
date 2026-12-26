@@ -332,7 +332,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const inFlightVerificationKeysRef = useRef<Set<string>>(new Set());
 
   // Wallet funding state (Paystack)
-  const [depositAmount, setDepositAmount] = useState('300');
+  const [depositAmount, setDepositAmount] = useState('500');
   const [fundingLoading, setFundingLoading] = useState(false);
   const [pendingPaymentRef, setPendingPaymentRef] = useState<string | null>(null);
   const [paystackCheckoutUrl, setPaystackCheckoutUrl] = useState<string | null>(null);
@@ -756,8 +756,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     e.preventDefault();
     setFeedback(null);
     const amount = Number(depositAmount);
-    if (!Number.isFinite(amount) || amount < 300) {
-      setFeedback({ kind: 'error', text: 'Minimum wallet deposit is ₦300.' });
+    if (!Number.isFinite(amount) || amount < 500) {
+      setFeedback({ kind: 'error', text: 'Minimum wallet deposit is ₦500.' });
       return;
     }
     setFundingLoading(true);
@@ -2821,18 +2821,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
               >
                 <ArrowLeft className="w-3.5 h-3.5" /> Back
               </button>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 gap-4">
                 <div className="rounded-2xl bg-[#0D5C2F] text-white p-5">
                   <p className="text-xs text-emerald-100">Available Balance</p>
                   <p className="mt-2 font-mono text-2xl font-bold tabular-nums">{formatNaira(wallet.balanceKobo)}</p>
-                </div>
-                <div className="rounded-2xl bg-white border border-slate-200 p-5">
-                  <p className="text-xs text-slate-500">Total Funded</p>
-                  <p className="mt-2 font-mono text-2xl font-bold text-[#0D5C2F] tabular-nums">{formatNaira(wallet.totalFundedKobo)}</p>
-                </div>
-                <div className="rounded-2xl bg-white border border-slate-200 p-5">
-                  <p className="text-xs text-slate-500">Total Verification Spend</p>
-                  <p className="mt-2 font-mono text-2xl font-bold text-[#083D1F] tabular-nums">{formatNaira(wallet.totalSpentKobo)}</p>
                 </div>
               </div>
 
@@ -2842,7 +2834,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   <div>
                     <h2 className="font-display text-base font-bold text-[#083D1F]">Fund Wallet</h2>
                     <p className="mt-1 text-xs text-slate-600">
-                      Add money securely with Paystack. Minimum deposit: ₦300.{' '}
+                      Add money securely with Paystack. Minimum deposit: ₦500.{' '}
                       {gatewayKeyNeedsResave
                         ? 'Paystack setup needs attention.'
                         : gatewayMode === 'sandbox_test'
@@ -2864,17 +2856,17 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 <form onSubmit={handleInitFunding} className="mt-4 space-y-3">
                   <input
                     type="number"
-                    min={300}
+                    min={500}
                     max={5000000}
                     step={100}
                     required
                     value={depositAmount}
                     onChange={(e) => setDepositAmount(e.target.value)}
-                    placeholder="Enter amount (minimum ₦300)"
+                    placeholder="Enter amount (minimum ₦500)"
                     className="w-full rounded-xl border border-slate-300 px-4 py-3 font-mono text-lg font-semibold focus:border-[#0D5C2F] focus:outline-none"
                   />
                   <div className="grid grid-cols-4 gap-2">
-                    {[300, 500, 1000, 2000].map((amount) => (
+                    {[500, 1000, 2000, 5000].map((amount) => (
                       <button
                         key={amount}
                         type="button"
@@ -2942,6 +2934,17 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                     </button>
                   </div>
                 )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="rounded-2xl bg-white border border-slate-200 p-5">
+                  <p className="text-xs text-slate-500">Total Funding</p>
+                  <p className="mt-2 font-mono text-2xl font-bold text-[#0D5C2F] tabular-nums">{formatNaira(wallet.totalFundedKobo)}</p>
+                </div>
+                <div className="rounded-2xl bg-white border border-slate-200 p-5">
+                  <p className="text-xs text-slate-500">Total Verification Spent</p>
+                  <p className="mt-2 font-mono text-2xl font-bold text-[#083D1F] tabular-nums">{formatNaira(wallet.totalSpentKobo)}</p>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
