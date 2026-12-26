@@ -473,18 +473,20 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       });
       return;
     }
+    if (svc.isProviderReady === false) {
+      setFeedback({
+        kind: 'warning',
+        text: svc.category === 'BVN'
+          ? 'BVN verification is temporarily unavailable until an authorized live provider is configured. No charge will be made.'
+          : 'This service is temporarily unavailable right now. Please try again shortly.',
+      });
+      return;
+    }
     setSelectedService(svc);
     setFormFields({});
     setGenericPin('');
     setGenericConsent(false);
-    if (!isMockMode && svc.isProviderReady === false) {
-      setFeedback({
-        kind: 'warning',
-        text: 'This service is temporarily unavailable right now. Please try again shortly.',
-      });
-    } else {
-      setFeedback(null);
-    }
+    setFeedback(null);
     setTab('verify');
   };
 
