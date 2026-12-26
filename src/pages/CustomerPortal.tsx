@@ -1653,7 +1653,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       label="Slip History"
                       sub="Download PDF"
                       onClick={() => {
-                        setHistoryFilter('NIN');
+                        setSuccessHistoryFilter('NIN');
+                        setFailedHistoryFilter('NIN');
                         setTab('history');
                       }}
                     />
@@ -1795,7 +1796,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       imageAlt="History"
                       label="History"
                       onClick={() => {
-                        setHistoryFilter('ALL');
+                        setSuccessHistoryFilter('ALL');
+                        setFailedHistoryFilter('ALL');
                         setTab('history');
                       }}
                     />
@@ -1804,7 +1806,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       imageAlt="Personalization History"
                       label="Personalization History"
                       onClick={() => {
-                        setHistoryFilter('PERSONALISATION');
+                        setSuccessHistoryFilter('PERSONALISATION');
+                        setFailedHistoryFilter('PERSONALISATION');
                         setTab('history');
                       }}
                     />
@@ -1817,7 +1820,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setHistoryFilter('ALL');
+                    setSuccessHistoryFilter('ALL');
+                        setFailedHistoryFilter('ALL');
                     setTab('history');
                   }}
                   className="group rounded-2xl bg-white border border-slate-200 hover:border-[#0D5C2F] hover:shadow-sm p-4 text-left transition-all"
@@ -1831,7 +1835,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setHistoryFilter('PENDING');
+                    setSuccessHistoryFilter('PENDING');
+                        setFailedHistoryFilter('PENDING');
                     setTab('history');
                   }}
                   className="group rounded-2xl bg-white border border-slate-200 hover:border-amber-500 hover:shadow-sm p-4 text-left transition-all"
@@ -1846,6 +1851,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   type="button"
                   onClick={() => {
                     setSuccessHistoryFilter('ALL');
+                    setFailedHistoryFilter('ALL');
                     setTab('history');
                   }}
                   className="group rounded-2xl bg-white border border-slate-200 hover:border-[#0D5C2F] hover:shadow-sm p-4 text-left transition-all"
@@ -1859,7 +1865,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setHistoryFilter('FAILED');
+                    setSuccessHistoryFilter('FAILED');
+                        setFailedHistoryFilter('FAILED');
                     setTab('history');
                   }}
                   className="group rounded-2xl bg-white border border-slate-200 hover:border-red-400 hover:shadow-sm p-4 text-left transition-all"
@@ -1879,7 +1886,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setHistoryFilter('ALL');
+                      setSuccessHistoryFilter('ALL');
+                        setFailedHistoryFilter('ALL');
                       setTab('history');
                     }}
                     className="text-xs font-semibold text-[#0D5C2F] hover:underline"
@@ -2204,7 +2212,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setHistoryFilter('NIN');
+                      setSuccessHistoryFilter('NIN');
+                        setFailedHistoryFilter('NIN');
                       setTab('history');
                     }}
                     className="px-3.5 py-1.5 rounded-lg bg-slate-600 hover:bg-slate-700 text-xs font-semibold text-white"
@@ -2535,7 +2544,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setHistoryFilter('PERSONALISATION');
+                      setSuccessHistoryFilter('PERSONALISATION');
+                        setFailedHistoryFilter('PERSONALISATION');
                       setTab('history');
                     }}
                     className="text-xs font-semibold text-[#0D5C2F] hover:underline"
@@ -2691,7 +2701,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setHistoryFilter('IPE');
+                      setSuccessHistoryFilter('IPE');
+                        setFailedHistoryFilter('IPE');
                       setTab('history');
                     }}
                     className="text-xs font-semibold text-[#0D5C2F] hover:underline"
