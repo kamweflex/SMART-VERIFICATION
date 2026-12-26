@@ -71,7 +71,9 @@ export async function getPaystackConfig(): Promise<ResolvedPaystackConfig> {
     keyNeedsResave,
     encryptionKeyConfigured,
     source,
-    mode: secretKey ? 'live_configured' : 'sandbox_test',
+    // Only a Paystack live secret key enables real wallet funding. Test keys must never
+    // make a production deployment appear live-ready.
+    mode: secretKey && /^sk_live_/i.test(secretKey) ? 'live_configured' : 'sandbox_test',
   };
 }
 
