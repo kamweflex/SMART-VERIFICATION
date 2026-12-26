@@ -516,10 +516,10 @@ export function extractSafeProviderFields(payload: unknown): Record<string, stri
     }
     const node = current.value as Record<string, unknown>;
     for (const [rawKey, value] of Object.entries(node)) {
-      const key = rawKey.toLowerCase().replace(/[\\s-]/g, '_');
+      const key = rawKey.toLowerCase().replace(/[\s-]/g, '_');
       const compactKey = key.replace(/_/g, '');
       if (!pdfCandidate && typeof value === 'string' && (pdfKeys.has(key) || pdfKeys.has(compactKey))) {
-        const candidate = value.trim().replace(/^data:application\\/pdf;base64,/i, '').replace(/\\s+/g, '');
+        const candidate = value.trim().replace(/^data:application\/pdf;base64,/i, '').replace(/\s+/g, '');
         // Permit the base64 representation of a PDF up to the existing 14 MB
         // decoded-payload limit. Actual PDF signature/size validation happens
         // again before serving the document to the customer.
