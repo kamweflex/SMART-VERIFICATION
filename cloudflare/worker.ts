@@ -107,10 +107,12 @@ async function fetchWithRetry(
   method: string,
   headers: Headers,
   bodyBuffer: ArrayBuffer | undefined,
+  retrySafe: boolean,
 ): Promise<Response> {
   let lastStatus = 503;
+  const maxAttempts = retrySafe ? RETRY_DELAYS_MS.length + 1 : 1;
 
-  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       const upstreamRequest = new Request(url, {
         method,
@@ -120,25 +122,32 @@ async function fetchWithRetry(
       });
 
       const response = await fetch(upstreamRequest);
-      if (!isRetryableStatus(response.status)) {
+      // Never replay a mutation unless the endpoint explicitly guarantees idempotency.
+      // Preserve the backend's original HTTP status and message for all non-idempotent calls.
+      if (!retrySafe || !isRetryableStatus(response.status)) {
         return response;
       }
 
       lastStatus = response.status;
-      if (attempt === RETRY_DELAYS_MS.length) {
-        return jsonError(HIGH_TRAFFIC_MESSAGE, lastStatus, { "x-sv-retries-exhausted": "1" });
+      if (attempt === maxAttempts - 1) {
+        return jsonError("SmartVarfy API is temporarily unavailable. Please try again shortly.", lastStatus, { "x-sv-retries-exhausted": "1" });
       }
     } catch {
       lastStatus = 503;
-      if (attempt === RETRY_DELAYS_MS.length) {
-        return jsonError(HIGH_TRAFFIC_MESSAGE, 503, { "x-sv-retries-exhausted": "1" });
+      if (!retrySafe) {
+        return jsonError("Could not connect to the SmartVarfy API. Please try again shortly.", 503, { "x-sv-retries-exhausted": "1" });
+      }
+      if (attempt === maxAttempts - 1) {
+        return jsonError("SmartVarfy API is temporarily unavailable. Please try again shortly.", 503, { "x-sv-retries-exhausted": "1" });
       }
     }
 
-    await sleep(RETRY_DELAYS_MS[attempt]);
+    if (attempt < RETRY_DELAYS_MS.length) {
+      await sleep(RETRY_DELAYS_MS[attempt]);
+    }
   }
 
-  return jsonError(HIGH_TRAFFIC_MESSAGE, lastStatus, { "x-sv-retries-exhausted": "1" });
+  return jsonError("SmartVarfy API is temporarily unavailable. Please try again shortly.", lastStatus, { "x-sv-retries-exhausted": "1" });
 }
 
 export default {
@@ -218,14 +227,32 @@ export default {
       const bodyBuffer =
         method === "GET" || method === "HEAD" ? undefined : await request.arrayBuffer();
 
-      const executeUpstream = () =>
-        isThrottledVerification
-          ? enqueueThrottled(() => fetchWithRetry(target.toString(), method, headers, bodyBuffer))
-          : fetchWithRetry(target.toString(), method, headers, bodyBuffer);
-
-      // Collapse simultaneous duplicate verification POSTs inside the same isolate
       const isVerificationPost =
         method === "POST" && incoming.pathname === "/api/customer/verifications" && bodyBuffer;
+      let hasVerificationIdempotencyKey = false;
+      if (isVerificationPost && bodyBuffer) {
+        try {
+          const parsedBody = JSON.parse(new TextDecoder().decode(bodyBuffer)) as { idempotencyKey?: unknown };
+          hasVerificationIdempotencyKey =
+            typeof parsedBody.idempotencyKey === "string" && parsedBody.idempotencyKey.trim().length >= 8;
+        } catch {
+          hasVerificationIdempotencyKey = false;
+        }
+      }
+      // GET/HEAD are safe to retry. Verification POST is retryable only with the server's
+      // required idempotency key. All other mutations are single-attempt to prevent duplicate
+      // wallet, payment, admin, and provider actions when an upstream response is lost.
+      const retrySafe =
+        method === "GET" ||
+        method === "HEAD" ||
+        (Boolean(isVerificationPost) && hasVerificationIdempotencyKey);
+
+      const executeUpstream = () =>
+        isThrottledVerification
+          ? enqueueThrottled(() => fetchWithRetry(target.toString(), method, headers, bodyBuffer, retrySafe))
+          : fetchWithRetry(target.toString(), method, headers, bodyBuffer, retrySafe);
+
+      // Collapse simultaneous duplicate verification POSTs inside the same isolate
       if (isVerificationPost) {
         const authFingerprint = headers.get("authorization") || headers.get("cookie") || "anon";
         const bodyText = new TextDecoder().decode(bodyBuffer);
