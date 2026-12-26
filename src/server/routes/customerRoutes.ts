@@ -23,6 +23,7 @@ import {
   initializePaystackTransaction,
   verifyPaystackTransaction,
   getPaystackDvaProviders,
+  getPaystackBanks,
   assignPaystackDedicatedAccount,
 } from '../paymentAdapter.ts';
 import { createRateLimiter } from '../rateLimit.ts';
@@ -1394,6 +1395,20 @@ router.post('/customer/verifications/:reference/reconcile', requireAuth, async (
 });
 
 // Paystack Dedicated Virtual Account providers (customer-facing list)
+router.get('/customer/wallet/dedicated-account/banks', requireAuth, async (_req: AuthRequest, res) => {
+  const paystack = await getPaystackConfig();
+  if (!paystack.secretKey || !paystack.secretKey.startsWith('sk_live_')) {
+    res.status(400).json({ error: 'Live Paystack must be configured to load bank verification options.' });
+    return;
+  }
+  const result = await getPaystackBanks(paystack.secretKey);
+  if (!result.ok) {
+    res.status(502).json({ error: result.error });
+    return;
+  }
+  res.json({ banks: result.banks });
+});
+
 router.get('/customer/wallet/dedicated-account/providers', requireAuth, async (_req: AuthRequest, res) => {
   try {
     const paystack = await getPaystackConfig();
@@ -1418,6 +1433,8 @@ router.get('/customer/wallet/dedicated-account/providers', requireAuth, async (_
 router.post('/customer/wallet/dedicated-account/request', requireAuth, async (req: AuthRequest, res) => {
   const schema = z.object({
     bvn: z.string().regex(/^\d{11}$/, 'Enter a valid 11-digit BVN.'),
+    accountNumber: z.string().regex(/^\d{10}$/, 'Enter the 10-digit account number linked to your BVN.'),
+    bankCode: z.string().min(1).max(10),
     consentAccepted: z.literal(true),
   });
   const parsed = schema.safeParse(req.body);
@@ -1443,7 +1460,7 @@ router.post('/customer/wallet/dedicated-account/request', requireAuth, async (re
     // has to understand or select a receiving bank; Paystack assigns the account.
     const preferredBank = providers.providers[0]?.slug;
     if (!preferredBank) {
-      res.status(502).json({ error: 'Paystack has no available dedicated-account bank providers right now.' });
+      res.status(502).json({ error: 'Paystack has no available dedicated-account providers right now.' });
       return;
     }
 
