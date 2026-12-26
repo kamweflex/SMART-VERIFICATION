@@ -245,6 +245,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [history, setHistory] = useState<VerificationHistoryItem[]>([]);
   const [successHistoryFilter, setSuccessHistoryFilter] = useState<'ALL' | 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
   const [failedHistoryFilter, setFailedHistoryFilter] = useState<'ALL' | 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
+  const [activeHistorySection, setActiveHistorySection] = useState<'successful' | 'failed'>('successful');
   const [walletTx, setWalletTx] = useState<WalletTransactionItem[]>([]);
   const [payments, setPayments] = useState<PaymentTransactionItem[]>([]);
   const [gatewayMode, setGatewayMode] = useState<'sandbox_test' | 'live_configured'>('sandbox_test');
@@ -2900,8 +2901,31 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 <ArrowLeft className="h-3.5 w-3.5" /> Back
               </button>
 
-              {renderHistorySection('successful')}
-              {renderHistorySection('failed')}
+              <div role="tablist" aria-label="Verification history status" className="grid grid-cols-2 gap-2 rounded-2xl border border-slate-200 bg-slate-100 p-1.5">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeHistorySection === 'successful'}
+                  onClick={() => setActiveHistorySection('successful')}
+                  className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-bold transition-colors ${activeHistorySection === 'successful' ? 'bg-white text-emerald-800 shadow-sm ring-1 ring-emerald-200' : 'text-slate-600 hover:bg-white/70'}`}
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  Successful
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs tabular-nums text-emerald-800">{history.filter((item) => item.status === 'succeeded').length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeHistorySection === 'failed'}
+                  onClick={() => setActiveHistorySection('failed')}
+                  className={`flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-bold transition-colors ${activeHistorySection === 'failed' ? 'bg-white text-red-700 shadow-sm ring-1 ring-red-200' : 'text-slate-600 hover:bg-white/70'}`}
+                >
+                  <AlertTriangle className="h-4 w-4" />
+                  Failed
+                  <span className="rounded-full bg-red-100 px-2 py-0.5 text-xs tabular-nums text-red-700">{history.filter((item) => item.status === 'failed').length}</span>
+                </button>
+              </div>
+              {renderHistorySection(activeHistorySection)}
             </div>
           )}
 
