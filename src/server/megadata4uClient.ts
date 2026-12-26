@@ -68,6 +68,7 @@ export interface Megadata4uAccountSummary {
   userType: string | null;
   walletBalance: number;
   accountBalance: number;
+  balanceAvailable: boolean;
   bonusBalance: number;
   emailVerified: boolean;
   accountVerified: boolean;
@@ -321,14 +322,24 @@ export function extractAccountSummary(payload: Record<string, unknown>): Megadat
     return 0;
   };
 
+  const rawWalletBalance = userObj['wallet_balance'];
+  const rawAccountBalance = userObj['Account_Balance'];
+  const rawBalance = rawAccountBalance ?? rawWalletBalance;
+  const balanceAvailable =
+    (typeof rawBalance === 'number' && Number.isFinite(rawBalance)) ||
+    (typeof rawBalance === 'string' &&
+      rawBalance.trim().length > 0 &&
+      Number.isFinite(Number(rawBalance.replace(/[^0-9.-]/g, ''))));
+
   return {
     username: typeof userObj['username'] === 'string' ? userObj['username'] : null,
     fullName: typeof userObj['FullName'] === 'string' ? userObj['FullName'] : null,
     email: typeof userObj['email'] === 'string' ? userObj['email'] : null,
     phone: typeof userObj['Phone'] === 'string' ? userObj['Phone'] : null,
     userType: typeof userObj['user_type'] === 'string' ? userObj['user_type'] : null,
-    walletBalance: parseMoney(userObj['wallet_balance'] ?? userObj['Account_Balance'] ?? 0),
-    accountBalance: parseMoney(userObj['Account_Balance'] ?? userObj['wallet_balance'] ?? 0),
+    walletBalance: parseMoney(rawWalletBalance ?? rawAccountBalance ?? 0),
+    accountBalance: parseMoney(rawAccountBalance ?? rawWalletBalance ?? 0),
+    balanceAvailable,
     bonusBalance: parseMoney(userObj['bonus_balance'] ?? 0),
     emailVerified: Boolean(userObj['email_verify']),
     accountVerified: Boolean(userObj['verify']),

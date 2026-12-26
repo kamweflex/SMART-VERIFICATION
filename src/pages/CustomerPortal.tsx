@@ -41,6 +41,7 @@ import { BrandMark } from '../components/BrandMark.tsx';
 import { ConsentNoticeModal } from '../components/ConsentNoticeModal.tsx';
 import { DeveloperApiPanel } from '../components/DeveloperApiPanel.tsx';
 import { CustomerVtuPanel } from '../components/CustomerVtuPanel.tsx';
+import { CentralProviderWalletPanel } from '../components/CentralProviderWalletPanel.tsx';
 import { NotificationBellMenu, isAllowedBellNotification } from '../components/NotificationBellMenu.tsx';
 import { PWAInstallButton } from '../components/PWAInstallButton.tsx';
 import { ReceiptModal } from '../components/ReceiptModal.tsx';
@@ -1537,6 +1538,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
           {/* ===================== TAB: DASHBOARD OVERVIEW ===================== */}
           {tab === 'overview' && (
             <div className="space-y-6">
+              {user.admin && <CentralProviderWalletPanel />}
               {/* Greeting header */}
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                 <div>
