@@ -1105,31 +1105,37 @@ export async function fetchLiveProviderSlipPdf(params: {
     }
 
     const text = rawBytes.toString('utf8').trim();
-    const json = text.startsWith('{') ? (JSON.parse(text) as Record<string, unknown>) : {};
-    const dataNode = json['data'] && typeof json['data'] === 'object' ? json['data'] : json['result'] && typeof json['result'] === 'object' ? json['result'] : json;
-    const dataObj = dataNode as Record<string, unknown>;
-    const b64 =
-      dataObj['pdf_base64'] ||
-      dataObj['slip_base64'] ||
-      dataObj['pdfBase64'] ||
-      dataObj['slipBase64'] ||
-      dataObj['pdf'];
-    if (typeof b64 === 'string' && b64.trim()) {
-      const clean = b64.replace(/^data:application\/pdf;base64,/i, '').trim();
-      const buf = Buffer.from(clean, 'base64');
-      if (buf.length > 16 && buf.length <= 14_000_000 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
-        return buf;
+    const json = text.startsWith('{') || text.startsWith('[')
+      ? (JSON.parse(text) as unknown)
+      : null;
+    const queue: Array<{ value: unknown; depth: number }> = json ? [{ value: json, depth: 0 }] : [];
+    const seen = new Set<object>();
+    while (queue.length) {
+      const current = queue.shift()!;
+      if (current.depth > 8 || !current.value || typeof current.value !== 'object') continue;
+      if (seen.has(current.value as object)) continue;
+      seen.add(current.value as object);
+      if (Array.isArray(current.value)) {
+        for (const child of current.value) queue.push({ value: child, depth: current.depth + 1 });
+        continue;
       }
-    }
-    const url =
-      dataObj['download_url'] ||
-      dataObj['pdf_url'] ||
-      dataObj['slip_url'] ||
-      dataObj['downloadUrl'] ||
-      dataObj['pdfUrl'] ||
-      dataObj['slipUrl'];
-    if (typeof url === 'string' && url.trim().startsWith('https://')) {
-      return await fetchAllowlistedPdfFromUrl(url.trim());
+      const node = current.value as Record<string, unknown>;
+      const b64 = node['pdf_base64'] ?? node['slip_base64'] ?? node['pdfBase64'] ?? node['slipBase64'] ?? node['base64_pdf'] ?? node['pdf'];
+      if (typeof b64 === 'string' && b64.trim()) {
+        const clean = b64.replace(/^data:application\/pdf;base64,/i, '').replace(/\s+/g, '');
+        if (/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) {
+          const buf = Buffer.from(clean, 'base64');
+          if (buf.length > 16 && buf.length <= 14_000_000 && buf.subarray(0, 5).toString('ascii') === '%PDF-') return buf;
+        }
+      }
+      const url = node['download_url'] ?? node['pdf_url'] ?? node['slip_url'] ?? node['downloadUrl'] ?? node['pdfUrl'] ?? node['slipUrl'];
+      if (typeof url === 'string' && url.trim().startsWith('https://')) {
+        const fromUrl = await fetchAllowlistedPdfFromUrl(url.trim());
+        if (fromUrl) return fromUrl;
+      }
+      for (const child of Object.values(node)) {
+        if (child && typeof child === 'object') queue.push({ value: child, depth: current.depth + 1 });
+      }
     }
     console.warn('[official-slip] provider endpoint returned an unrecognized PDF response:', JSON.stringify({
       status: response.status,
