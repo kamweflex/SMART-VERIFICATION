@@ -403,13 +403,19 @@ router.post('/customer/verifications', requireAuth, verifyLimiter, async (req: A
       const hasExplicitEndpoint = Boolean(
         provider.endpointMappings[service.providerOperation]?.path?.trim().startsWith('/'),
       );
+      // runConfiguredProviderAdapter uses the documented Hubbu /bvn/verify
+      // default for bvn.verify. Accept that exact built-in route here as well,
+      // while requiring explicit mappings for every other provider/operation.
+      const isDocumentedHubbuBvnRoute =
+        provider.providerName.trim().toLowerCase() === 'hubbu' &&
+        service.providerOperation === 'bvn.verify';
       const bvnProviderReady =
         provider.isEnabled &&
         provider.environment === 'live' &&
         !provider.keyMissingInLiveMode &&
         Boolean(provider.baseUrl) &&
         Boolean(provider.apiKey) &&
-        hasExplicitEndpoint;
+        (hasExplicitEndpoint || isDocumentedHubbuBvnRoute);
       if (!bvnProviderReady) {
         res.status(503).json({
           error: 'BVN verification is not available until an authorized live provider endpoint and credentials are configured. No request was sent and no wallet charge was made.',
