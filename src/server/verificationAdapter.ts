@@ -537,6 +537,9 @@ export function extractSafeProviderFields(payload: unknown): Record<string, stri
   if (pdfCandidate) extracted['pdfBase64'] = pdfCandidate;
   if (urlCandidate) extracted['slipUrl'] = urlCandidate;
 
+  const nestedResultData = (
+    resultObj['data'] && typeof resultObj['data'] === 'object' ? resultObj['data'] : {}
+  ) as Record<string, unknown>;
   const photoCandidate =
     userData['photo'] ||
     userData['image'] ||
