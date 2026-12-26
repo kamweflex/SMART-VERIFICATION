@@ -1,11 +1,10 @@
 import { Router } from 'express';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/index.ts';
 import {
   apiRequestLogs,
   notifications,
-  dedicatedVirtualAccounts,
   paymentTransactions,
   users,
   verificationRequests,
@@ -22,9 +21,6 @@ import {
   getPaystackConfig,
   initializePaystackTransaction,
   verifyPaystackTransaction,
-  getPaystackDvaProviders,
-  getPaystackBanks,
-  assignPaystackDedicatedAccount,
 } from '../paymentAdapter.ts';
 import { createRateLimiter } from '../rateLimit.ts';
 import {
@@ -1394,154 +1390,6 @@ router.post('/customer/verifications/:reference/reconcile', requireAuth, async (
   }
 });
 
-// Paystack Dedicated Virtual Account providers (customer-facing list)
-router.get('/customer/wallet/dedicated-account/banks', requireAuth, async (_req: AuthRequest, res) => {
-  const paystack = await getPaystackConfig();
-  if (!paystack.secretKey || !paystack.secretKey.startsWith('sk_live_')) {
-    res.status(400).json({ error: 'Live Paystack must be configured to load bank verification options.' });
-    return;
-  }
-  const result = await getPaystackBanks(paystack.secretKey);
-  if (!result.ok) {
-    res.status(502).json({ error: result.error });
-    return;
-  }
-  res.json({ banks: result.banks });
-});
-
-router.get('/customer/wallet/dedicated-account/providers', requireAuth, async (_req: AuthRequest, res) => {
-  try {
-    const paystack = await getPaystackConfig();
-    if (!paystack.secretKey || !paystack.secretKey.startsWith('sk_live_') || paystack.keyNeedsResave) {
-      res.status(503).json({ error: 'A valid live Paystack Secret Key is required for dedicated virtual-account requests.' });
-      return;
-    }
-    const result = await getPaystackDvaProviders(paystack.secretKey);
-    if (!result.ok) {
-      res.status(502).json({ error: result.error });
-      return;
-    }
-    res.json({ providers: result.providers });
-  } catch (error) {
-    console.error('DVA provider list error:', error instanceof Error ? error.message : 'unknown');
-    res.status(500).json({ error: 'Unable to load available transfer banks.' });
-  }
-});
-
-// Request a customer-linked Paystack DVA. BVN/account details are sent to Paystack only;
-// they are deliberately not persisted in SmartVarfy.
-router.post('/customer/wallet/dedicated-account/request', requireAuth, async (req: AuthRequest, res) => {
-  const schema = z.object({
-    bvn: z.string().regex(/^\d{11}$/, 'Enter a valid 11-digit BVN.'),
-    accountNumber: z.string().regex(/^\d{10}$/, 'Enter the 10-digit account number linked to your BVN.'),
-    bankCode: z.string().min(1).max(10),
-    consentAccepted: z.literal(true),
-  });
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Enter a valid 11-digit BVN and confirm consent.' });
-    return;
-  }
-
-  const userId = req.authUser!.id;
-  const paystack = await getPaystackConfig();
-  if (!paystack.secretKey || !paystack.secretKey.startsWith('sk_live_') || paystack.keyNeedsResave) {
-    res.status(503).json({ error: 'A valid live Paystack Secret Key is required. No account request was sent.' });
-    return;
-  }
-
-  try {
-    const providers = await getPaystackDvaProviders(paystack.secretKey);
-    if (!providers.ok) {
-      res.status(502).json({ error: providers.error });
-      return;
-    }
-    // Choose the first provider Paystack currently advertises. The customer no longer
-    // has to understand or select a receiving bank; Paystack assigns the account.
-    const preferredBank = providers.providers[0]?.slug;
-    if (!preferredBank) {
-      res.status(502).json({ error: 'Paystack has no available dedicated-account providers right now.' });
-      return;
-    }
-
-    const [user] = await db.select({
-      email: users.email,
-      fullName: users.fullName,
-      phone: users.phone,
-    }).from(users).where(eq(users.id, userId)).limit(1);
-    if (!user?.email || !user.phone?.trim()) {
-      res.status(400).json({ error: 'Complete your profile with a valid phone number before requesting a virtual account.' });
-      return;
-    }
-    const nameParts = user.fullName.trim().split(/\s+/);
-    const firstName = nameParts[0] || '';
-    const lastName = nameParts.slice(1).join(' ') || firstName;
-    if (!firstName || !lastName) {
-      res.status(400).json({ error: 'Add your full name in Account & Profile before requesting a virtual account.' });
-      return;
-    }
-
-    const [existing] = await db.select().from(dedicatedVirtualAccounts)
-      .where(eq(dedicatedVirtualAccounts.userId, userId)).limit(1);
-    if (existing?.status === 'active' && existing.accountNumber) {
-      res.json({ account: existing, message: 'Your dedicated bank account is already active.' });
-      return;
-    }
-    if (existing?.status === 'pending') {
-      res.status(202).json({ account: existing, message: 'Your virtual-account assignment is still processing. Wait for Paystack confirmation before submitting again.' });
-      return;
-    }
-
-    if (existing) {
-      await db.update(dedicatedVirtualAccounts).set({
-        status: 'pending', failureReason: null, accountNumber: null, accountName: null,
-        bankName: null, bankSlug: preferredBank, updatedAt: new Date(),
-      }).where(eq(dedicatedVirtualAccounts.userId, userId));
-    } else {
-      await db.insert(dedicatedVirtualAccounts).values({
-        userId, provider: 'paystack', status: 'pending', bankSlug: preferredBank,
-      });
-    }
-
-    const assigned = await assignPaystackDedicatedAccount({
-      secretKey: paystack.secretKey,
-      email: user.email,
-      firstName,
-      lastName,
-      phone: user.phone,
-      preferredBank,
-      bvn: parsed.data.bvn,
-      ...(parsed.data.accountNumber && parsed.data.bankCode
-        ? { accountNumber: parsed.data.accountNumber, bankCode: parsed.data.bankCode }
-        : {}),
-    });
-
-    if (!assigned.ok) {
-      if (assigned.definitive) {
-        await db.update(dedicatedVirtualAccounts).set({
-          status: 'failed',
-          failureReason: assigned.error.slice(0, 240),
-          updatedAt: new Date(),
-        }).where(eq(dedicatedVirtualAccounts.userId, userId));
-        res.status(502).json({ error: assigned.error });
-      } else {
-        // A timeout/network error may occur after Paystack accepted the request.
-        // Keep the row pending to prevent duplicate account assignment attempts.
-        res.status(202).json({ status: 'pending', message: 'We could not confirm Paystack’s response. Your request is being held safely to prevent duplicate account assignment. Please contact support before retrying.' });
-      }
-      return;
-    }
-
-    res.status(202).json({
-      message: 'Paystack accepted your virtual-account request. It will appear in your wallet after Paystack confirms assignment.',
-      status: 'pending',
-    });
-  } catch (error) {
-    console.error('DVA assignment request failed:', error instanceof Error ? error.message : 'unknown');
-    res.status(500).json({ error: 'Unable to request a virtual account right now. Check the wallet before retrying.' });
-  }
-});
-
 // Wallet Overview & Ledger
 router.get('/customer/wallet', requireAuth, async (req: AuthRequest, res) => {
   try {
@@ -1560,10 +1408,8 @@ router.get('/customer/wallet', requireAuth, async (req: AuthRequest, res) => {
       .orderBy(desc(paymentTransactions.createdAt))
       .limit(50);
 
-    const [dedicatedAccount] = await db.select().from(dedicatedVirtualAccounts).where(eq(dedicatedVirtualAccounts.userId, userId)).limit(1);
     const paystack = await getPaystackConfig();
     res.json({
-      dedicatedAccount: dedicatedAccount || null,
       wallet: wallet || { currency: 'NGN', balanceKobo: 0, totalFundedKobo: 0, totalSpentKobo: 0 },
       transactions,
       payments,
@@ -1584,7 +1430,7 @@ router.get('/customer/wallet', requireAuth, async (req: AuthRequest, res) => {
 // Initialize Wallet Funding via Paystack (creates pending payment record; balance is NOT credited here!)
 router.post('/customer/wallet/initialize-funding', requireAuth, async (req: AuthRequest, res) => {
   const schema = z.object({
-    amountNaira: z.number().min(500, 'Minimum wallet deposit is ₦500.').max(5_000_000, 'Maximum single deposit is ₦5,000,000.'),
+    amountNaira: z.number().int('Enter a whole Naira amount.').min(300, 'Minimum wallet deposit is ₦300.').max(5_000_000, 'Maximum single deposit is ₦5,000,000.'),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -1687,48 +1533,6 @@ router.post('/customer/wallet/initialize-funding', requireAuth, async (req: Auth
     res.status(500).json({ error: 'Unable to initialize wallet funding.' });
   }
 });
-
-// Settle an inbound transfer sent to a customer's active Paystack dedicated account.
-export async function settleDedicatedAccountTransfer(params: {
-  accountNumber: string;
-  reference: string;
-  amountKobo: number;
-  currency: string;
-  gatewayReference: string;
-  webhookEventId: string;
-}): Promise<{ settled: boolean; duplicate?: boolean; error?: string }> {
-  if (!/^\d{10}$/.test(params.accountNumber) || !params.reference || !Number.isSafeInteger(params.amountKobo) || params.amountKobo <= 0 || params.currency !== 'NGN') {
-    return { settled: false, error: 'Invalid dedicated-account transfer details.' };
-  }
-  const [account] = await db.select().from(dedicatedVirtualAccounts)
-    .where(and(eq(dedicatedVirtualAccounts.accountNumber, params.accountNumber), eq(dedicatedVirtualAccounts.status, 'active')))
-    .limit(1);
-  if (!account) return { settled: false, error: 'No active customer account matches the receiving account number.' };
-  const [wallet] = await db.select().from(wallets).where(eq(wallets.userId, account.userId)).limit(1);
-  if (!wallet) return { settled: false, error: 'Customer wallet was not found.' };
-
-  await db.insert(paymentTransactions).values({
-    userId: account.userId,
-    walletId: wallet.id,
-    reference: params.reference,
-    gateway: 'paystack',
-    gatewayReference: params.gatewayReference,
-    amountKobo: params.amountKobo,
-    currency: 'NGN',
-    status: 'pending',
-    webhookVerified: false,
-  }).onConflictDoNothing({ target: paymentTransactions.reference });
-
-  return settleVerifiedPayment({
-    reference: params.reference,
-    webhookEventId: params.webhookEventId,
-    gatewayReference: params.gatewayReference,
-    rawStatusRedacted: 'webhook:paystack:dedicated_nuban:success',
-    expectedUserId: account.userId,
-    expectedAmountKobo: params.amountKobo,
-    expectedGateway: 'paystack',
-  });
-}
 
 // Shared atomic idempotent wallet crediting helper (called by webhook & sandbox test confirm)
 export async function settleVerifiedPayment(params: {

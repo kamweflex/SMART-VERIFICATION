@@ -38,20 +38,15 @@ async function verifyStartupSchema() {
           WHERE table_schema = current_schema()
             AND table_name = 'users'
             AND column_name = 'profile_picture_data_url'
-        ) AS profile_picture_column_exists,
-        to_regclass('public.dedicated_virtual_accounts') IS NOT NULL AS dva_table_exists`,
+        ) AS profile_picture_column_exists`,
     );
     const row = result.rows[0] as {
       profile_picture_column_exists: boolean;
-      dva_table_exists: boolean;
     } | undefined;
 
     const missingObjects: string[] = [];
     if (!row?.profile_picture_column_exists) {
       missingObjects.push('users.profile_picture_data_url');
-    }
-    if (!row?.dva_table_exists) {
-      missingObjects.push('public.dedicated_virtual_accounts');
     }
     if (missingObjects.length > 0) {
       throw new Error(
