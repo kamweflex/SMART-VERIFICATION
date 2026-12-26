@@ -1607,6 +1607,13 @@ router.post('/customer/wallet/initialize-funding', requireAuth, async (req: Auth
     }
 
     const paystack = await getPaystackConfig();
+    if (process.env['NODE_ENV'] === 'production' && paystack.mode !== 'live_configured') {
+      res.status(503).json({
+        error: 'Wallet funding is temporarily unavailable until live Paystack credentials are configured.',
+        code: 'LIVE_PAYMENT_GATEWAY_REQUIRED',
+      });
+      return;
+    }
     if (paystack.keyNeedsResave) {
       res.status(503).json({
         error:
@@ -1988,6 +1995,13 @@ router.post('/customer/wallet/reconcile-pending', requireAuth, async (req: AuthR
 // Sandbox-only confirmation endpoint (strictly disabled when Paystack secret key is configured)
 router.post('/customer/wallet/sandbox-confirm', requireAuth, async (req: AuthRequest, res) => {
   const paystack = await getPaystackConfig();
+  if (process.env['NODE_ENV'] === 'production') {
+    res.status(403).json({
+      error: 'Sandbox wallet funding is disabled in production. Configure live Paystack and complete a verified checkout.',
+      code: 'SANDBOX_DISABLED_IN_PRODUCTION',
+    });
+    return;
+  }
   if (paystack.mode === 'live_configured') {
     res.status(403).json({
       error: 'Sandbox confirmation is disabled while Paystack is configured. Complete Paystack checkout to fund your wallet.',
