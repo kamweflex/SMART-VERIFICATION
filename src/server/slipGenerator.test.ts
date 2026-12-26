@@ -1,3 +1,4 @@
+// @ts-ignore Bun provides this test module at runtime; Bun types are intentionally not part of app type-checking.
 import { expect, test } from 'bun:test';
 import { PDFDocument } from 'pdf-lib';
 import { generateVerificationPdf } from './slipGenerator.ts';
