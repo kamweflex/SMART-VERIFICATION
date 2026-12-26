@@ -80,11 +80,14 @@ router.get('/services', async (_req, res) => {
         Boolean(provider.apiKey);
       const isProductionLive = !isProduction || provider.environment === 'live';
       const hasExplicitEndpoint = Boolean(provider.endpointMappings[providerOperation]?.path?.trim().startsWith('/'));
-      // BVN operations require an explicitly configured provider endpoint; do not
-      // infer live BVN access from the generic Hubbu default route.
+      // The centralized adapter contains the provider-documented Hubbu defaults
+      // for NIN and single-BVN verification. Keep readiness checks aligned with
+      // the exact routes the adapter will call; never imply readiness for other
+      // BVN operations without an explicit mapping.
+      const hasDocumentedHubbuBvnRoute = isHubbu && providerOperation === 'bvn.verify';
       const operationReady =
         category === 'BVN'
-          ? hasExplicitEndpoint
+          ? hasExplicitEndpoint || hasDocumentedHubbuBvnRoute
           : (isHubbu && providerOperation === 'nin.verify') || hasExplicitEndpoint;
       return {
         ...rest,
@@ -400,13 +403,19 @@ router.post('/customer/verifications', requireAuth, verifyLimiter, async (req: A
       const hasExplicitEndpoint = Boolean(
         provider.endpointMappings[service.providerOperation]?.path?.trim().startsWith('/'),
       );
+      // runConfiguredProviderAdapter uses the documented Hubbu /bvn/verify
+      // default for bvn.verify. Accept that exact built-in route here as well,
+      // while requiring explicit mappings for every other provider/operation.
+      const isDocumentedHubbuBvnRoute =
+        provider.providerName.trim().toLowerCase() === 'hubbu' &&
+        service.providerOperation === 'bvn.verify';
       const bvnProviderReady =
         provider.isEnabled &&
         provider.environment === 'live' &&
         !provider.keyMissingInLiveMode &&
         Boolean(provider.baseUrl) &&
         Boolean(provider.apiKey) &&
-        hasExplicitEndpoint;
+        (hasExplicitEndpoint || isDocumentedHubbuBvnRoute);
       if (!bvnProviderReady) {
         res.status(503).json({
           error: 'BVN verification is not available until an authorized live provider endpoint and credentials are configured. No request was sent and no wallet charge was made.',
