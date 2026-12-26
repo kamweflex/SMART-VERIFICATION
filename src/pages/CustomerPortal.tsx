@@ -1152,7 +1152,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     const rows = filterHistoryForSection(filter, section);
     const filters = [
       { id: 'ALL', label: 'All History' },
-      ...(isSuccessful ? [{ id: 'SLIPS', label: 'Completed Slips' }] : []),
+      { id: 'SLIPS', label: 'Completed Slips' },
       { id: 'NIN', label: 'NIN & Slips' },
       { id: 'BVN', label: 'BVN' },
       { id: 'CAC', label: 'CAC' },
@@ -1164,7 +1164,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       <section aria-labelledby={`${section}-history-heading`} className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${isSuccessful ? 'bg-emerald-100 text-emerald-800' : isPending ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-700'}`}>
-            {isSuccessful ? <CheckCircle2 className="h-5 w-5" /> : isPending ? <Clock3 className="h-5 w-5" /> : <AlertTriangle className="h-5 w-5" />}
+            {isSuccessful ? <CheckCircle2 className="h-5 w-5" /> : isPending ? <Clock className="h-5 w-5" /> : <AlertTriangle className="h-5 w-5" />}
           </div>
           <div>
             <h2 id={`${section}-history-heading`} className="font-display text-base font-bold text-[#083D1F]">
@@ -1176,7 +1176,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-200/70 p-1">
-            {filters.map((f) => (
+            {filters.filter((f) => isSuccessful || f.id !== 'SLIPS').map((f) => (
               <button
                 key={f.id}
                 type="button"
