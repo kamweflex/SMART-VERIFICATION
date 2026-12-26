@@ -1064,7 +1064,11 @@ export async function fetchLiveProviderSlipPdf(params: {
   let fileToken = '';
   if (isHubbu && params.downloadUrl) {
     try {
-      fileToken = new URL(params.downloadUrl).searchParams.get('file') || '';
+      // Hubbu may return an absolute URL or a relative API URL in download_url.
+      // Resolve relative URLs against the configured provider origin before reading
+      // the documented file query token.
+      const downloadUrl = new URL(params.downloadUrl, baseCheck.normalized + '/');
+      fileToken = downloadUrl.searchParams.get('file') || '';
     } catch {
       fileToken = '';
     }
