@@ -80,11 +80,14 @@ router.get('/services', async (_req, res) => {
         Boolean(provider.apiKey);
       const isProductionLive = !isProduction || provider.environment === 'live';
       const hasExplicitEndpoint = Boolean(provider.endpointMappings[providerOperation]?.path?.trim().startsWith('/'));
-      // BVN operations require an explicitly configured provider endpoint; do not
-      // infer live BVN access from the generic Hubbu default route.
+      // The centralized adapter contains the provider-documented Hubbu defaults
+      // for NIN and single-BVN verification. Keep readiness checks aligned with
+      // the exact routes the adapter will call; never imply readiness for other
+      // BVN operations without an explicit mapping.
+      const hasDocumentedHubbuBvnRoute = isHubbu && providerOperation === 'bvn.verify';
       const operationReady =
         category === 'BVN'
-          ? hasExplicitEndpoint
+          ? hasExplicitEndpoint || hasDocumentedHubbuBvnRoute
           : (isHubbu && providerOperation === 'nin.verify') || hasExplicitEndpoint;
       return {
         ...rest,
