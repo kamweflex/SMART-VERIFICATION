@@ -47,8 +47,8 @@ import type {
   WalletTransactionItem,
 } from '../lib/types.ts';
 
-const MAPPABLE_OPERATIONS: Array<{ key: string; label: string; hint: string }> = [
-  { key: 'hubbu.balance', label: 'Hubbu Wallet Balance (GET)', hint: 'e.g. /balance' },
+const MAPPABLE_OPERATIONS: Array<{ key: string; label: string; hint: string; defaultMethod?: 'GET' | 'POST' }> = [
+  { key: 'hubbu.balance', label: 'Hubbu Wallet Balance (GET)', hint: 'e.g. /balance', defaultMethod: 'GET' },
   { key: 'nin.verify', label: 'NIN Verification', hint: 'e.g. /nin/verify' },
   { key: 'nin.validation', label: 'NIN Validation', hint: 'e.g. /nin/validation' },
   { key: 'nin.info_match', label: 'NIN Information Match', hint: 'e.g. /nin/match' },
@@ -60,7 +60,7 @@ const MAPPABLE_OPERATIONS: Array<{ key: string; label: string; hint: string }> =
   { key: 'bvn.info_match', label: 'BVN Information Match', hint: 'e.g. /bvn/match' },
   { key: 'bvn.modification', label: 'BVN Modification Request', hint: 'e.g. /bvn/modification' },
   { key: 'cac.verify', label: 'CAC Business Verification', hint: 'e.g. /cac/verify' },
-  { key: 'slips.download', label: 'Slips Download (GET)', hint: 'e.g. /slips/download' },
+  { key: 'slips.download', label: 'Slips Download (GET)', hint: 'e.g. /slips/download', defaultMethod: 'GET' },
 ];
 
 type AdminTab = 'overview' | 'customers' | 'verifications' | 'pricing' | 'api' | 'finance' | 'logs' | 'megadata4u' | 'optimizer' | 'admins';
@@ -1290,6 +1290,11 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">Hubbu API Base URL (HTTPS only)</label>
                     <input type="url" placeholder="https://hubbu.com.ng/api/v1" value={apiForm.baseUrl} onChange={(e) => setApiForm((p) => ({ ...p, baseUrl: e.target.value }))} className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs" />
+                    {/\.(run\.app|ai\.studio|workers\.dev|pages\.dev)|smartvarfy\.com\.ng/i.test(apiForm.baseUrl) && (
+                      <p className="mt-1.5 text-xs text-red-700 font-medium">
+                        Warning: This URL points to your own SmartVarfy / AI Studio app instead of Hubbu. Set it to <span className="font-mono">https://hubbu.com.ng/api/v1</span>.
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -1364,7 +1369,8 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                     )}
                     <div className="space-y-2.5">
                       {MAPPABLE_OPERATIONS.map((op) => {
-                        const current = apiForm.endpointMappings[op.key] || { path: '', method: 'POST' as const };
+                        const fallbackMethod = op.defaultMethod || 'POST';
+                        const current = apiForm.endpointMappings[op.key] || { path: '', method: fallbackMethod };
                         const isMapped = Boolean(current.path?.trim().startsWith('/'));
                         const probe = routeProbeResults[op.key];
                         return (
@@ -1405,7 +1411,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                               <div className="sm:col-span-2">
                                 <select
                                   aria-label={`${op.label} HTTP method`}
-                                  value={current.method || 'POST'}
+                                  value={current.method || fallbackMethod}
                                   onChange={(e) =>
                                     setApiForm((p) => ({
                                       ...p,
@@ -1437,7 +1443,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
                                         ...p.endpointMappings,
                                         [op.key]: {
                                           ...current,
-                                          method: current.method || 'POST',
+                                          method: current.method || fallbackMethod,
                                           path: e.target.value,
                                         },
                                       },

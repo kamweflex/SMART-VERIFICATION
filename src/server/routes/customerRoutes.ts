@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Router } from 'express';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -33,6 +34,7 @@ import {
   fetchAllowlistedPdfFromUrl,
   fetchLiveProviderSlipPdf,
   getActiveProviderConfig,
+  isSelfReferentialProviderHost,
 } from '../verificationAdapter.ts';
 import {
   buildSafeFilename,
@@ -944,7 +946,12 @@ router.get('/customer/verifications/:reference', requireAuth, async (req: AuthRe
     const isLive = row.environment !== 'mock';
     const provider = isLive ? await getActiveProviderConfig() : null;
     const hasLiveEndpoint = Boolean(
-      provider && provider.environment !== 'mock' && provider.apiKey && provider.endpointMappings['slips.download']?.path,
+      provider &&
+        provider.environment !== 'mock' &&
+        provider.isEnabled &&
+        provider.apiKey &&
+        !isSelfReferentialProviderHost(provider.baseUrl) &&
+        (provider.endpointMappings['slips.download']?.path || provider.providerName.trim().toLowerCase() === 'hubbu'),
     );
     const providerSlipSource: 'stored' | 'url' | 'live_endpoint' | 'none' = hasStoredPdf
       ? 'stored'
@@ -1084,6 +1091,9 @@ router.get('/customer/verifications/:reference/slip', requireAuth, async (req: A
 
     // 1. Serve official upstream provider/NIMC PDF when downloading or previewing a completed slip
     if (effectiveMode === 'slip' && requestedSource !== 'generated') {
+      const correlationId = crypto.randomUUID().slice(0, 8);
+      res.setHeader('X-Slip-Request-Id', correlationId);
+
       const storedPdf = decodeBase64Pdf(authorizedData?.['pdfBase64'] || authorizedData?.['slipBase64']);
       if (storedPdf) {
         if (!isInline) {
@@ -1107,7 +1117,7 @@ router.get('/customer/verifications/:reference/slip', requireAuth, async (req: A
 
       const storedUrl = typeof authorizedData?.['slipUrl'] === 'string' ? authorizedData['slipUrl'] : '';
       if (storedUrl) {
-        const remotePdf = await fetchAllowlistedPdfFromUrl(storedUrl);
+        const remotePdf = await fetchAllowlistedPdfFromUrl(storedUrl, correlationId);
         if (remotePdf) {
           if (!isInline) {
             await writeAuditLog({
@@ -1130,18 +1140,25 @@ router.get('/customer/verifications/:reference/slip', requireAuth, async (req: A
       }
 
       // 2. If record was executed live, attempt configured Hubbu slips.download endpoint
+      const rawTxId = authorizedData?.['transaction_id'];
+      const txId =
+        (typeof rawTxId === 'string' || typeof rawTxId === 'number') && String(rawTxId).trim()
+          ? String(rawTxId).trim()
+          : null;
+      const effectiveSlipType =
+        row.slipType ||
+        (typeof authorizedData?.['slipType'] === 'string' && authorizedData['slipType'].trim()
+          ? authorizedData['slipType'].trim().toLowerCase()
+          : null);
+
       if (isLive) {
-        const rawTxId = authorizedData?.['transaction_id'];
-        const txId =
-          (typeof rawTxId === 'string' || typeof rawTxId === 'number') && String(rawTxId).trim()
-            ? String(rawTxId).trim()
-            : null;
         const livePdf = await fetchLiveProviderSlipPdf({
           reference: row.reference,
           providerReference: row.providerReference,
           transactionId: txId,
           downloadUrl: storedUrl || null,
-          slipType: row.slipType,
+          slipType: effectiveSlipType,
+          correlationId,
         });
         if (livePdf) {
           if (!isInline) {
@@ -1151,7 +1168,7 @@ router.get('/customer/verifications/:reference/slip', requireAuth, async (req: A
               action: 'slip.downloaded',
               resourceType: 'verification_request',
               resourceId: row.reference,
-              details: { serviceCode: row.serviceCode, slipType: row.slipType, environment: row.environment, source: 'provider_pdf_live' },
+              details: { serviceCode: row.serviceCode, slipType: effectiveSlipType, environment: row.environment, source: 'provider_pdf_live' },
               req,
             });
           }
@@ -1167,6 +1184,29 @@ router.get('/customer/verifications/:reference/slip', requireAuth, async (req: A
       // Never silently replace a live NIMC/provider slip with a platform-generated summary PDF!
       if (requireProviderPdf) {
         const provider = await getActiveProviderConfig();
+        const providerBaseHost = (() => { try { return new URL(provider.baseUrl).hostname; } catch { return ''; } })();
+        const slipMap = provider.endpointMappings['slips.download'];
+        const selfRefBase = isSelfReferentialProviderHost(provider.baseUrl);
+        console.warn('[official-slip]', JSON.stringify({
+          stage: 'slip_unavailable',
+          correlationId,
+          reference: row.reference,
+          recordEnv: row.environment,
+          hasEncryptedRow: Boolean(row.encryptedData),
+          decryptionUnavailable: resolved.decryptionUnavailable,
+          hasStoredUrl: Boolean(storedUrl),
+          hasTxId: Boolean(txId),
+          providerEnv: provider.environment,
+          providerEnabled: provider.isEnabled,
+          providerBaseHost,
+          selfReferentialBase: selfRefBase,
+          hasApiKey: Boolean(provider.apiKey),
+          keyNeedsResave: provider.keyNeedsResave,
+          encryptionKeyConfigured: provider.encryptionKeyConfigured,
+          slipMappingMethod: slipMap?.method || 'unmapped',
+          slipMappingPath: slipMap?.path || null,
+        }));
+
         let errorMessage =
           'The official slip PDF from the verification server could not be retrieved for this record right now. Please tap Retry Slip or check this reference in your Hubbu dashboard.';
         if (!provider.encryptionKeyConfigured) {
@@ -1178,9 +1218,16 @@ router.get('/customer/verifications/:reference/slip', requireAuth, async (req: A
         } else if (!provider.apiKey) {
           errorMessage =
             'No active Hubbu API key is configured. Add your API key in Settings → Secrets or Admin Console → API Management.';
+        } else if (selfRefBase) {
+          errorMessage =
+            'The configured verification API base URL points to this app instead of Hubbu. Update it to https://hubbu.com.ng/api/v1 in Admin Console → API Management.';
+        } else if (provider.environment === 'mock' || !provider.isEnabled) {
+          errorMessage =
+            'Live verification provider is currently disabled or in mock mode. Enable Hubbu Live mode in Admin Console → API Management to retrieve official slips.';
         }
         res.status(404).json({
           source: 'provider_unavailable',
+          correlationId,
           error: errorMessage,
         });
         return;

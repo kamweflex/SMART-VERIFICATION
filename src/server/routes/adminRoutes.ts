@@ -26,6 +26,7 @@ import { getPaystackConfig } from '../paymentAdapter.ts';
 import {
   fetchLiveProviderBalance,
   getActiveProviderConfig,
+  isSelfReferentialProviderHost,
   probeMappedProviderRoutes,
   runProviderHealthCheck,
   validateProviderBaseUrl,
@@ -648,7 +649,7 @@ router.put('/api-config', requireAdmin('api_config:manage'), async (req: AuthReq
         z.string(),
         z.object({
           path: z.string().trim().max(200),
-          method: z.enum(['POST', 'GET']).optional().default('POST'),
+          method: z.enum(['POST', 'GET']).optional(),
           fieldMap: z.record(z.string(), z.string()).optional(),
         }),
       )
@@ -681,6 +682,12 @@ router.put('/api-config', requireAdmin('api_config:manage'), async (req: AuthReq
       res.status(400).json({ error: urlCheck.reason || 'Invalid Hubbu API base URL.' });
       return;
     }
+    if (urlCheck.normalized && isSelfReferentialProviderHost(urlCheck.normalized)) {
+      res.status(400).json({
+        error: 'Provider API base URL cannot point to this SmartVarfy/AI Studio host. Use your verification provider URL (e.g. https://hubbu.com.ng/api/v1).',
+      });
+      return;
+    }
 
     const [existing] = await db.select().from(apiConfigurations).orderBy(desc(apiConfigurations.id)).limit(1);
     const existingMappings =
@@ -689,7 +696,14 @@ router.put('/api-config', requireAdmin('api_config:manage'), async (req: AuthReq
       !Array.isArray(existing.endpointMappingsJson)
         ? (existing.endpointMappingsJson as Record<string, unknown>)
         : {};
-    const nextMappings: Record<string, unknown> = { ...(parsed.data.endpointMappings || {}) };
+    const GET_DEFAULT_OPS = new Set(['hubbu.balance', 'slips.download']);
+    const nextMappings: Record<string, unknown> = {};
+    for (const [opKey, entry] of Object.entries(parsed.data.endpointMappings || {})) {
+      nextMappings[opKey] = {
+        ...entry,
+        method: entry.method || (GET_DEFAULT_OPS.has(opKey) ? 'GET' : 'POST'),
+      };
+    }
     for (const [key, value] of Object.entries(existingMappings)) {
       if (/^__.*__$/.test(key) && value !== undefined) {
         nextMappings[key] = value;

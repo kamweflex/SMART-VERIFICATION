@@ -696,10 +696,19 @@ router.get('/verifications/:reference/slip', devApiLimiter, requireCustomerApiKe
         }
       }
       if (row.environment !== 'mock') {
+        const rawTxId = authorizedData?.['transaction_id'];
+        const txId =
+          (typeof rawTxId === 'string' || typeof rawTxId === 'number') && String(rawTxId).trim()
+            ? String(rawTxId).trim()
+            : null;
         const livePdf = await fetchLiveProviderSlipPdf({
           reference: row.reference,
           providerReference: row.providerReference,
-          slipType: row.slipType,
+          transactionId: txId,
+          downloadUrl: storedUrl || null,
+          slipType:
+            row.slipType ||
+            (typeof authorizedData?.['slipType'] === 'string' ? authorizedData['slipType'].toLowerCase() : null),
         });
         if (livePdf) {
           res.setHeader('Content-Type', 'application/pdf');

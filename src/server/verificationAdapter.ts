@@ -80,6 +80,23 @@ function isBlockedHostname(hostname: string): boolean {
   return false;
 }
 
+export function isSelfReferentialProviderHost(rawUrl: string): boolean {
+  if (!rawUrl.trim()) return false;
+  try {
+    const host = new URL(rawUrl.trim()).hostname.toLowerCase();
+    return (
+      host.endsWith('.run.app') ||
+      host.endsWith('.ai.studio') ||
+      host === 'smartvarfy.com.ng' ||
+      host.endsWith('.smartvarfy.com.ng') ||
+      host.endsWith('.workers.dev') ||
+      host.endsWith('.pages.dev')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function validateProviderBaseUrl(rawUrl: string): { valid: boolean; reason?: string; normalized?: string } {
   if (!rawUrl.trim()) return { valid: true, normalized: '' };
   try {
@@ -554,8 +571,9 @@ export function validateProviderDownloadUrl(rawUrl: string, configuredBaseUrl: s
     if (isBlockedHostname(target.hostname)) return null;
     if (!configuredBaseUrl) return null;
     const base = new URL(configuredBaseUrl.trim());
-    const baseHost = base.hostname.toLowerCase();
-    const targetHost = target.hostname.toLowerCase();
+    const normalizeHost = (h: string) => h.toLowerCase().replace(/^www\./, '');
+    const baseHost = normalizeHost(base.hostname);
+    const targetHost = normalizeHost(target.hostname);
     const sameOrSubdomain = targetHost === baseHost || targetHost.endsWith(`.${baseHost}`);
     if (!sameOrSubdomain) return null;
     return target.toString();
@@ -895,10 +913,23 @@ async function runConfiguredProviderAdapter(
   }
 }
 
-export async function fetchAllowlistedPdfFromUrl(rawUrl: string): Promise<Buffer | null> {
+export async function fetchAllowlistedPdfFromUrl(
+  rawUrl: string,
+  correlationId?: string,
+): Promise<Buffer | null> {
+  const start = Date.now();
   const config = await getActiveProviderConfig();
   const safeUrl = validateProviderDownloadUrl(rawUrl, config.baseUrl);
-  if (!safeUrl) return null;
+  if (!safeUrl) {
+    console.warn('[official-slip]', JSON.stringify({
+      stage: 'download_url_rejected',
+      correlationId: correlationId || null,
+      providerBaseHost: (() => { try { return new URL(config.baseUrl).hostname; } catch { return ''; } })(),
+      targetHost: (() => { try { return new URL(rawUrl).hostname; } catch { return 'invalid'; } })(),
+      selfReferentialBase: isSelfReferentialProviderHost(config.baseUrl),
+    }));
+    return null;
+  }
 
   const parsePdfResponse = async (res: Response): Promise<Buffer | null> => {
     if (!res.ok) return null;
@@ -938,29 +969,79 @@ export async function fetchAllowlistedPdfFromUrl(rawUrl: string): Promise<Buffer
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), Math.min(config.timeoutMs, 15000));
   try {
-    const firstHeaders: Record<string, string> = config.apiKey
+    const authHeaders: Record<string, string> = config.apiKey
       ? { ...buildProviderAuthHeaders(config), Accept: 'application/pdf, application/json' }
       : { Accept: 'application/pdf, application/json' };
-    const res = await fetch(safeUrl, {
-      method: 'GET',
-      headers: firstHeaders,
-      redirect: 'manual',
-      signal: controller.signal,
-    });
+    delete authHeaders['Content-Type'];
 
-    if (res.status === 401 || res.status === 403) {
-      // Signed URLs sometimes reject Authorization headers; retry once without auth header
-      const unauthRes = await fetch(safeUrl, {
+    let currentUrl = safeUrl;
+    let useAuth = Boolean(config.apiKey);
+    let res: Response | null = null;
+
+    for (let hop = 0; hop <= 2; hop++) {
+      const candidate = await fetch(currentUrl, {
         method: 'GET',
-        headers: { Accept: 'application/pdf, application/json' },
+        headers: useAuth ? authHeaders : { Accept: 'application/pdf, application/json' },
         redirect: 'manual',
         signal: controller.signal,
       });
-      return await parsePdfResponse(unauthRes);
+
+      if (useAuth && (candidate.status === 401 || candidate.status === 403) && hop === 0) {
+        // Signed URLs sometimes reject Authorization headers; retry once without auth header
+        useAuth = false;
+        const unauthRes = await fetch(currentUrl, {
+          method: 'GET',
+          headers: { Accept: 'application/pdf, application/json' },
+          redirect: 'manual',
+          signal: controller.signal,
+        });
+        res = unauthRes;
+        break;
+      }
+
+      if ([301, 302, 303, 307, 308].includes(candidate.status)) {
+        const location = candidate.headers.get('location');
+        if (!location) {
+          res = candidate;
+          break;
+        }
+        const resolvedLoc = new URL(location, currentUrl).toString();
+        const safeNext = validateProviderDownloadUrl(resolvedLoc, config.baseUrl);
+        if (!safeNext) {
+          console.warn('[official-slip]', JSON.stringify({
+            stage: 'download_url_redirect_blocked',
+            correlationId: correlationId || null,
+            status: candidate.status,
+          }));
+          return null;
+        }
+        currentUrl = safeNext;
+        continue;
+      }
+
+      res = candidate;
+      break;
     }
 
-    return await parsePdfResponse(res);
-  } catch {
+    if (!res) return null;
+    const pdf = await parsePdfResponse(res);
+    if (!pdf) {
+      console.warn('[official-slip]', JSON.stringify({
+        stage: 'download_url_failed',
+        correlationId: correlationId || null,
+        status: res.status,
+        contentType: (res.headers.get('content-type') || '').slice(0, 80),
+        durationMs: Date.now() - start,
+      }));
+    }
+    return pdf;
+  } catch (error) {
+    console.warn('[official-slip]', JSON.stringify({
+      stage: 'download_url_error',
+      correlationId: correlationId || null,
+      errorName: error instanceof Error ? error.name : 'unknown_error',
+      durationMs: Date.now() - start,
+    }));
     return null;
   } finally {
     clearTimeout(timeout);
@@ -973,38 +1054,58 @@ export async function fetchLiveProviderSlipPdf(params: {
   transactionId?: string | null;
   downloadUrl?: string | null;
   slipType?: string | null;
+  correlationId?: string;
 }): Promise<Buffer | null> {
+  const correlationId = params.correlationId || null;
+
   if (params.downloadUrl) {
-    const fromUrl = await fetchAllowlistedPdfFromUrl(params.downloadUrl);
+    const fromUrl = await fetchAllowlistedPdfFromUrl(params.downloadUrl, correlationId || undefined);
     if (fromUrl) return fromUrl;
   }
 
   const config = await getActiveProviderConfig();
   if (config.environment === 'mock' || !config.isEnabled || !config.apiKey) {
-    console.warn('[official-slip] provider unavailable:', JSON.stringify({
+    console.warn('[official-slip]', JSON.stringify({
+      stage: 'provider_unavailable',
+      correlationId,
       reason: config.environment === 'mock' ? 'mock_environment' : !config.isEnabled ? 'provider_disabled' : 'api_key_missing',
       configSource: config.source,
+      keyNeedsResave: config.keyNeedsResave,
+      encryptionKeyConfigured: config.encryptionKeyConfigured,
     }));
     return null;
   }
 
   const baseCheck = validateProviderBaseUrl(config.baseUrl);
-  if (!baseCheck.valid || !baseCheck.normalized) {
-    console.warn('[official-slip] invalid provider base URL:', baseCheck.reason || 'validation_failed');
+  if (!baseCheck.valid || !baseCheck.normalized || isSelfReferentialProviderHost(baseCheck.normalized)) {
+    console.warn('[official-slip]', JSON.stringify({
+      stage: 'invalid_provider_base_url',
+      correlationId,
+      reason: baseCheck.reason || 'self_referential_host',
+      selfReferentialBase: isSelfReferentialProviderHost(config.baseUrl),
+    }));
     return null;
   }
 
-  const mapping = config.endpointMappings['slips.download'];
+  const isHubbu = config.providerName.trim().toLowerCase() === 'hubbu';
+  const configuredMapping = config.endpointMappings['slips.download'];
+  const mapping =
+    configuredMapping?.path?.trim().startsWith('/')
+      ? configuredMapping
+      : isHubbu
+        ? { path: '/slips/download', method: 'GET' as const }
+        : undefined;
   if (!mapping || !mapping.path || !mapping.path.trim().startsWith('/')) {
-    console.warn('[official-slip] endpoint mapping missing or invalid:', JSON.stringify({
-      mappingPresent: Boolean(mapping),
-      pathPresent: Boolean(mapping?.path),
+    console.warn('[official-slip]', JSON.stringify({
+      stage: 'endpoint_mapping_missing',
+      correlationId,
+      mappingPresent: Boolean(configuredMapping),
     }));
     return null;
   }
 
   const cleanPath = mapping.path.trim();
-  const method = mapping.method === 'GET' ? 'GET' : 'POST';
+  const primaryMethod: 'GET' | 'POST' = mapping.method === 'GET' ? 'GET' : 'POST';
   const targetUrl = joinProviderUrl(baseCheck.normalized, cleanPath);
   // Hubbu may distinguish its provider reference from our transaction ID.
   // Keep both fields accurate instead of overwriting them with the same value.
@@ -1017,101 +1118,130 @@ export async function fetchLiveProviderSlipPdf(params: {
     type: params.slipType || 'regular',
   };
   // Honor the same Admin Console field mapping used by verification requests.
-  // Keep canonical keys as compatibility fallbacks while also emitting mapped
-  // provider keys, since provider implementations differ in their contracts.
   for (const [ourKey, providerKeyRaw] of Object.entries(mapping.fieldMap || {})) {
     const providerKey = providerKeyRaw.trim();
     const value = payload[ourKey];
     if (providerKey && value !== undefined) payload[providerKey] = value;
   }
 
+  // Try configured method first; if Hubbu returns 404/405 (e.g. POST saved for a GET endpoint),
+  // safely retry once with the alternate method because slip retrieval is read-only & non-charging.
+  const methodsToTry: Array<'GET' | 'POST'> =
+    primaryMethod === 'POST' ? ['POST', 'GET'] : ['GET', 'POST'];
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), Math.min(config.timeoutMs, 15000));
+  const start = Date.now();
   try {
-    const fetchUrl =
-      method === 'GET'
-        ? `${targetUrl}${targetUrl.includes('?') ? '&' : '?'}${new URLSearchParams(payload).toString()}`
-        : targetUrl;
+    for (let i = 0; i < methodsToTry.length; i++) {
+      const method = methodsToTry[i];
+      const fetchUrl =
+        method === 'GET'
+          ? `${targetUrl}${targetUrl.includes('?') ? '&' : '?'}${new URLSearchParams(payload).toString()}`
+          : targetUrl;
 
-    const reqHeaders: Record<string, string> = {
-      ...buildProviderAuthHeaders(config),
-      Accept: 'application/pdf, application/json',
-    };
-    if (method === 'GET') {
-      delete reqHeaders['Content-Type'];
-    }
+      const reqHeaders: Record<string, string> = {
+        ...buildProviderAuthHeaders(config),
+        Accept: 'application/pdf, application/json',
+      };
+      if (method === 'GET') {
+        delete reqHeaders['Content-Type'];
+      }
 
-    const response = await fetch(fetchUrl, {
-      method,
-      headers: reqHeaders,
-      body: method === 'POST' ? JSON.stringify(payload) : undefined,
-      signal: controller.signal,
-    });
+      const response = await fetch(fetchUrl, {
+        method,
+        headers: reqHeaders,
+        body: method === 'POST' ? JSON.stringify(payload) : undefined,
+        signal: controller.signal,
+      });
 
-    if (!response.ok) {
-      console.warn('[official-slip] provider endpoint returned non-success status:', JSON.stringify({
-        status: response.status,
+      if (!response.ok) {
+        const ct = (response.headers.get('content-type') || '').slice(0, 80);
+        console.warn('[official-slip]', JSON.stringify({
+          stage: 'provider_non_success',
+          correlationId,
+          provider: config.providerName,
+          method,
+          path: cleanPath,
+          status: response.status,
+          contentType: ct,
+          durationMs: Date.now() - start,
+        }));
+        if ((response.status === 404 || response.status === 405) && i + 1 < methodsToTry.length) {
+          continue;
+        }
+        return null;
+      }
+
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (contentType.includes('application/pdf') || contentType.includes('application/octet-stream')) {
+        const buf = Buffer.from(await response.arrayBuffer());
+        if (buf.length > 16 && buf.length <= 14_000_000 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
+          return buf;
+        }
+        console.warn('[official-slip]', JSON.stringify({
+          stage: 'invalid_pdf_signature',
+          correlationId,
+          status: response.status,
+          contentType: contentType.slice(0, 80),
+          bodyBytes: buf.length,
+        }));
+        return null;
+      }
+
+      const rawBytes = Buffer.from(await response.arrayBuffer());
+      if (rawBytes.length > 16 && rawBytes.length <= 14_000_000 && rawBytes.subarray(0, 5).toString('ascii') === '%PDF-') {
+        return rawBytes;
+      }
+
+      const text = rawBytes.toString('utf8').trim();
+      const json = text.startsWith('{') ? (JSON.parse(text) as Record<string, unknown>) : {};
+      const dataNode = json['data'] && typeof json['data'] === 'object' ? json['data'] : json['result'] && typeof json['result'] === 'object' ? json['result'] : json;
+      const dataObj = dataNode as Record<string, unknown>;
+      const b64 =
+        dataObj['pdf_base64'] ||
+        dataObj['slip_base64'] ||
+        dataObj['pdfBase64'] ||
+        dataObj['slipBase64'] ||
+        dataObj['pdf'];
+      if (typeof b64 === 'string' && b64.trim()) {
+        const clean = b64.replace(/^data:application\/pdf;base64,/i, '').trim();
+        const buf = Buffer.from(clean, 'base64');
+        if (buf.length > 16 && buf.length <= 14_000_000 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
+          return buf;
+        }
+      }
+      const url =
+        dataObj['download_url'] ||
+        dataObj['pdf_url'] ||
+        dataObj['slip_url'] ||
+        dataObj['downloadUrl'] ||
+        dataObj['pdfUrl'] ||
+        dataObj['slipUrl'];
+      if (typeof url === 'string' && url.trim().startsWith('https://')) {
+        return await fetchAllowlistedPdfFromUrl(url.trim(), correlationId || undefined);
+      }
+      console.warn('[official-slip]', JSON.stringify({
+        stage: 'unrecognized_pdf_response',
+        correlationId,
         method,
         path: cleanPath,
-        contentType: response.headers.get('content-type') || '',
-      }));
-      return null;
-    }
-    const contentType = (response.headers.get('content-type') || '').toLowerCase();
-
-    if (contentType.includes('application/pdf') || contentType.includes('application/octet-stream')) {
-      const buf = Buffer.from(await response.arrayBuffer());
-      if (buf.length > 16 && buf.length <= 14_000_000 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
-        return buf;
-      }
-      console.warn('[official-slip] provider response declared PDF but did not contain a valid PDF signature:', JSON.stringify({
         status: response.status,
-        contentType,
+        contentType: contentType.slice(0, 80),
+        bodyBytes: rawBytes.length,
+        jsonParsed: text.startsWith('{'),
+        durationMs: Date.now() - start,
       }));
       return null;
     }
-
-    const rawBytes = Buffer.from(await response.arrayBuffer());
-    if (rawBytes.length > 16 && rawBytes.length <= 14_000_000 && rawBytes.subarray(0, 5).toString('ascii') === '%PDF-') {
-      return rawBytes;
-    }
-
-    const text = rawBytes.toString('utf8').trim();
-    const json = text.startsWith('{') ? (JSON.parse(text) as Record<string, unknown>) : {};
-    const dataNode = json['data'] && typeof json['data'] === 'object' ? json['data'] : json['result'] && typeof json['result'] === 'object' ? json['result'] : json;
-    const dataObj = dataNode as Record<string, unknown>;
-    const b64 =
-      dataObj['pdf_base64'] ||
-      dataObj['slip_base64'] ||
-      dataObj['pdfBase64'] ||
-      dataObj['slipBase64'] ||
-      dataObj['pdf'];
-    if (typeof b64 === 'string' && b64.trim()) {
-      const clean = b64.replace(/^data:application\/pdf;base64,/i, '').trim();
-      const buf = Buffer.from(clean, 'base64');
-      if (buf.length > 16 && buf.length <= 14_000_000 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
-        return buf;
-      }
-    }
-    const url =
-      dataObj['download_url'] ||
-      dataObj['pdf_url'] ||
-      dataObj['slip_url'] ||
-      dataObj['downloadUrl'] ||
-      dataObj['pdfUrl'] ||
-      dataObj['slipUrl'];
-    if (typeof url === 'string' && url.trim().startsWith('https://')) {
-      return await fetchAllowlistedPdfFromUrl(url.trim());
-    }
-    console.warn('[official-slip] provider endpoint returned an unrecognized PDF response:', JSON.stringify({
-      status: response.status,
-      contentType,
-      bodyBytes: rawBytes.length,
-      jsonParsed: text.startsWith('{'),
-    }));
     return null;
   } catch (error) {
-    console.warn('[official-slip] provider request failed:', error instanceof Error ? error.name : 'unknown_error');
+    console.warn('[official-slip]', JSON.stringify({
+      stage: 'provider_request_error',
+      correlationId,
+      errorName: error instanceof Error ? error.name : 'unknown_error',
+      durationMs: Date.now() - start,
+    }));
     return null;
   } finally {
     clearTimeout(timeout);
@@ -1232,11 +1362,29 @@ export async function fetchLiveProviderBalance(): Promise<{
   const timeout = setTimeout(() => controller.abort(), 8000);
 
   try {
-    const res = await fetch(targetUrl, {
-      method: balanceMap.method === 'POST' ? 'POST' : 'GET',
-      headers: buildProviderAuthHeaders(config),
-      signal: controller.signal,
-    });
+    const primaryMethod: 'GET' | 'POST' = balanceMap.method === 'POST' ? 'POST' : 'GET';
+    const balanceMethods: Array<'GET' | 'POST'> =
+      primaryMethod === 'POST' ? ['POST', 'GET'] : ['GET'];
+
+    let res: Response | null = null;
+    for (let i = 0; i < balanceMethods.length; i++) {
+      const m = balanceMethods[i];
+      const headers = buildProviderAuthHeaders(config);
+      if (m === 'GET') delete headers['Content-Type'];
+      const candidate = await fetch(targetUrl, {
+        method: m,
+        headers,
+        signal: controller.signal,
+      });
+      res = candidate;
+      if ((candidate.status === 404 || candidate.status === 405) && i + 1 < balanceMethods.length) {
+        continue;
+      }
+      break;
+    }
+    if (!res) {
+      throw new Error('Balance check failed.');
+    }
     const text = await res.text();
     let json: Record<string, unknown> = {};
     try {
@@ -1421,6 +1569,7 @@ export async function probeMappedProviderRoutes(
           'hubbu.balance': { path: '/balance', method: 'GET' },
           'nin.verify': { path: '/nin/verify', method: 'POST' },
           'bvn.verify': { path: '/bvn/verify', method: 'POST' },
+          'slips.download': { path: '/slips/download', method: 'GET' },
         }
       : {}),
     ...config.endpointMappings,
@@ -1440,9 +1589,11 @@ export async function probeMappedProviderRoutes(
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 7000);
       try {
+        const probeHeaders: Record<string, string> = { Accept: 'application/json' };
+        if (method === 'POST') probeHeaders['Content-Type'] = 'application/json';
         const res = await fetch(targetUrl, {
           method,
-          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          headers: probeHeaders,
           body: method === 'POST' ? '{}' : undefined,
           redirect: 'manual',
           signal: controller.signal,
@@ -1451,7 +1602,7 @@ export async function probeMappedProviderRoutes(
           results[opKey] = {
             httpStatus: 404,
             state: 'not_found',
-            note: `HTTP 404 — ${cleanPath} does not exist on provider.`,
+            note: `HTTP 404 — ${method} ${cleanPath} does not exist on provider (check path spelling or GET vs POST).`,
           };
         } else if (res.status === 401 || res.status === 403) {
           results[opKey] = {
