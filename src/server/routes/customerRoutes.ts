@@ -75,9 +75,19 @@ router.get('/services', async (_req, res) => {
 
     const provider = await getActiveProviderConfig();
     const publicServices = services.map(({ providerOperation, code, ...rest }) => {
+      const hubbuDefaultOperations = new Set([
+        'nin.verify',
+        'bvn.verify',
+        'ipe.clearance',
+        'bvn.retrieval',
+        'nin.modification',
+        'nin.personalisation',
+        'nin.personalization',
+        'bvn.modification',
+      ]);
       const hubbuDefaultReady =
         provider.providerName.trim().toLowerCase() === 'hubbu' &&
-        (providerOperation === 'nin.verify' || providerOperation === 'bvn.verify');
+        hubbuDefaultOperations.has(providerOperation);
       const hasLiveCredentials =
         provider.environment === 'mock' || (!provider.keyMissingInLiveMode && Boolean(provider.apiKey));
       return {
@@ -951,7 +961,8 @@ router.get('/customer/verifications/:reference', requireAuth, async (req: AuthRe
         provider.isEnabled &&
         provider.apiKey &&
         !isSelfReferentialProviderHost(provider.baseUrl) &&
-        (provider.endpointMappings['slips.download']?.path || provider.providerName.trim().toLowerCase() === 'hubbu'),
+        (provider.endpointMappings['slips.download']?.path?.trim().startsWith('/') ||
+          provider.providerName.trim().toLowerCase() === 'hubbu'),
     );
     const providerSlipSource: 'stored' | 'url' | 'live_endpoint' | 'none' = hasStoredPdf
       ? 'stored'
@@ -995,9 +1006,14 @@ router.get('/customer/verifications/:reference', requireAuth, async (req: AuthRe
           row.status === 'succeeded' && !slipExpired
             ? `/api/customer/verifications/${encodedRef}/slip?inline=1${sourceQuery}`
             : null,
+        // Keep the official provider PDF separate from the clearly labelled SmartVarfy-generated record.
         slipDownloadUrl:
           row.status === 'succeeded' && !slipExpired
             ? `/api/customer/verifications/${encodedRef}/slip${isLive ? '?source=provider' : ''}`
+            : null,
+        smartVarfySlipDownloadUrl:
+          row.status === 'succeeded' && !slipExpired
+            ? `/api/customer/verifications/${encodedRef}/slip?source=generated`
             : null,
         receiptDownloadUrl: `/api/customer/verifications/${encodedRef}/slip?format=receipt`,
         slipExpired,
