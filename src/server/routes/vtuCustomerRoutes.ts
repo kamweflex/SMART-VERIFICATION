@@ -165,7 +165,7 @@ router.get('/catalog', requireAuth, async (req: AuthRequest, res) => {
     discos: DISCO_LIST,
     dataPlans,
     cablePlans,
-    examPrices,
+    examPrices: {},
     airtimePercentages: catResult.catalog.airtimePercentages,
     pricingRules: {
       airtimePercent: pricing.airtimePercent,
@@ -290,6 +290,18 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
 
   const userId = req.authUser!.id;
   const input = parsed.data;
+
+  // Do not expose or charge for result-checker PIN orders until the provider confirms
+  // the official endpoint contract. This is deliberately blocked before wallet reservation.
+  if (input.serviceType === 'exam') {
+    res.status(503).json({
+      error: 'Result Checker PINs are coming soon while the provider API contract is being confirmed.',
+      code: 'SERVICE_COMING_SOON',
+      charged: false,
+    });
+    return;
+  }
+
   const debitIdempotencyKey = `vtu:${userId}:${input.idempotencyKey}`;
 
   // Check for duplicate submission before touching provider or wallet.
