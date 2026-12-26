@@ -259,6 +259,25 @@ export async function callMegadata4u(
     }
     const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
 
+    if (endpoint.pathname === new URL(cfg.accountEndpointPath, cfg.validBaseUrl).pathname) {
+      const redactSensitive = (value: unknown, key = '', depth = 0): unknown => {
+        if (depth > 10) return '[max-depth]';
+        const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (/^(email|phone|fullname|firstname|lastname|username|password|token|apikey|authorization|secret|nin|bvn|ident|accountnumber)$/.test(normalized)) return '[redacted]';
+        if (Array.isArray(value)) return value.map((item) => redactSensitive(item, key, depth + 1));
+        if (value && typeof value === 'object') {
+          return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([childKey, child]) => [childKey, redactSensitive(child, childKey, depth + 1)]));
+        }
+        if (typeof value === 'string' && /^\\d{7,}$/.test(value)) return '[redacted-number]';
+        return value;
+      };
+      console.info('[MEGADATA4U balance] Account endpoint response (sensitive identity fields redacted):', {
+        httpStatus: response.status,
+        contentType,
+        body: raw === null ? trimmedText.slice(0, 12000) : redactSensitive(raw),
+      });
+    }
+
     if (!response.ok) {
       const providerErr = extractProviderMessage(data);
       return {
@@ -308,69 +327,70 @@ export function extractProviderMessage(data: Record<string, unknown> | null): st
 
 export function extractAccountSummary(payload: Record<string, unknown>): Megadata4uAccountSummary {
   const asRecord = (value: unknown): Record<string, unknown> | null =>
-    value && typeof value === 'object' && !Array.isArray(value)
-      ? value as Record<string, unknown>
-      : null;
+    value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+  const parseMoney = (value: unknown): number | null => {
+    if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : null;
+    if (typeof value !== 'string' || !value.trim()) return null;
+    const cleaned = value.replace(/,/g, '').replace(/[^0-9.-]/g, '');
+    if (!cleaned || ['-', '.', '-.'].includes(cleaned)) return null;
+    const amount = Number(cleaned);
+    return Number.isFinite(amount) && amount >= 0 ? amount : null;
+  };
+  const preferredKeys = new Set([
+    'accountbalance', 'walletbalance', 'availablebalance', 'balanceavailable',
+    'mainbalance', 'userbalance', 'currentbalance', 'closingbalance',
+    'creditbalance', 'accountcredit', 'walletcredit', 'balance', 'credit',
+    'databalance', 'datacredit', 'vtubalance',
+  ]);
+  const fallbackKeys = new Set(['wallet', 'amount']);
+  const entries: Array<{ key: string; value: unknown; path: string; depth: number }> = [];
+  const visited = new Set<object>();
+  const walk = (value: unknown, path: string, depth: number): void => {
+    if (!value || typeof value !== 'object' || Array.isArray(value) || depth > 8 || visited.has(value)) return;
+    visited.add(value);
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      const childPath = path ? `${path}.${key}` : key;
+      const normalizedKey = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (preferredKeys.has(normalizedKey) || fallbackKeys.has(normalizedKey)) {
+        entries.push({ key: normalizedKey, value: child, path: childPath, depth });
+      }
+      if (child && typeof child === 'object') walk(child, childPath, depth + 1);
+    }
+  };
+  walk(payload, '', 0);
+  const preferred = entries
+    .filter((entry) => preferredKeys.has(entry.key) && parseMoney(entry.value) !== null)
+    .sort((a, b) => a.depth - b.depth);
+  const fallback = entries
+    .filter((entry) => fallbackKeys.has(entry.key) && /account|user|wallet|balance|credit/i.test(entry.path) && parseMoney(entry.value) !== null)
+    .sort((a, b) => a.depth - b.depth);
+  const selected = preferred[0] || fallback[0];
+  const parsedBalance = parseMoney(selected?.value);
+  const balanceAvailable = parsedBalance !== null;
   const dataObject = asRecord(payload['data']);
   const userObj =
-    asRecord(payload['user']) ||
-    asRecord(dataObject?.['user']) ||
-    asRecord(payload['account']) ||
-    asRecord(dataObject?.['account']) ||
-    dataObject ||
-    payload;
+    asRecord(payload['user']) || asRecord(dataObject?.['user']) ||
+    asRecord(payload['account']) || asRecord(dataObject?.['account']) || dataObject || payload;
 
-  const parseMoney = (val: unknown): number => {
-    if (typeof val === 'number' && Number.isFinite(val)) return val;
-    if (typeof val === 'string' && val.trim()) {
-      const cleaned = val.replace(/,/g, '').replace(/[^0-9.-]/g, '');
-      if (!cleaned || cleaned === '-' || cleaned === '.' || cleaned === '-.') return 0;
-      const n = Number(cleaned);
-      return Number.isFinite(n) ? n : 0;
-    }
-    return 0;
-  };
-
-  const balanceKeys = [
-    'Account_Balance', 'account_balance', 'accountBalance',
-    'wallet_balance', 'walletBalance', 'balance',
-    'available_balance', 'availableBalance', 'main_balance', 'mainBalance',
-  ] as const;
-  const candidates = [userObj, asRecord(payload['user']), asRecord(payload['account']), dataObject, payload]
-    .filter((item): item is Record<string, unknown> => Boolean(item));
-  let rawBalance: unknown;
-  for (const candidate of candidates) {
-    const key = balanceKeys.find((name) => candidate[name] !== undefined && candidate[name] !== null && candidate[name] !== '');
-    if (key) {
-      rawBalance = candidate[key];
-      break;
-    }
+  if (!balanceAvailable) {
+    console.warn('[MEGADATA4U balance] No recognized numeric balance field in successful account response.', {
+      endpoint: readMegadata4uConfig().accountEndpointPath,
+      topLevelKeys: Object.keys(payload),
+      candidateBalanceFields: entries.map(({ path, value }) => ({
+        path, value: typeof value === 'string' || typeof value === 'number' ? value : '[nested object]',
+      })),
+    });
   }
-  const normalizedBalance =
-    typeof rawBalance === 'string' ? rawBalance.replace(/,/g, '').replace(/[^0-9.-]/g, '') : rawBalance;
-  const balanceAvailable =
-    (typeof rawBalance === 'number' && Number.isFinite(rawBalance)) ||
-    (typeof rawBalance === 'string' &&
-      rawBalance.trim().length > 0 &&
-      typeof normalizedBalance === 'string' &&
-      normalizedBalance.length > 0 &&
-      normalizedBalance !== '-' &&
-      normalizedBalance !== '.' &&
-      normalizedBalance !== '-.' &&
-      Number.isFinite(Number(normalizedBalance)));
-  const rawWalletBalance = userObj['wallet_balance'] ?? rawBalance;
-  const rawAccountBalance = userObj['Account_Balance'] ?? rawBalance;
-
   return {
     username: typeof userObj['username'] === 'string' ? userObj['username'] : null,
     fullName: typeof userObj['FullName'] === 'string' ? userObj['FullName'] : null,
     email: typeof userObj['email'] === 'string' ? userObj['email'] : null,
     phone: typeof userObj['Phone'] === 'string' ? userObj['Phone'] : null,
     userType: typeof userObj['user_type'] === 'string' ? userObj['user_type'] : null,
-    walletBalance: parseMoney(rawWalletBalance ?? rawAccountBalance ?? 0),
-    accountBalance: parseMoney(rawAccountBalance ?? rawWalletBalance ?? 0),
+    walletBalance: parsedBalance ?? 0,
+    accountBalance: parsedBalance ?? 0,
     balanceAvailable,
-    bonusBalance: parseMoney(userObj['bonus_balance'] ?? 0),
+    bonusBalance: parseMoney(userObj['bonus_balance'] ?? userObj['bonusBalance']) ?? 0,
     emailVerified: Boolean(userObj['email_verify']),
     accountVerified: Boolean(userObj['verify']),
   };
