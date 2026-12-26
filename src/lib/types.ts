@@ -106,6 +106,8 @@ export interface ReceiptData {
   photoDataUrl?: string | null;
   slipPreviewUrl?: string | null;
   slipDownloadUrl?: string | null;
+  /** Explicit SmartVarfy-generated fallback; never represented as an original provider/NIMC PDF. */
+  smartVarfySlipDownloadUrl?: string | null;
   receiptDownloadUrl?: string | null;
   slipExpired?: boolean;
   retentionExpiresAt: string | null;
