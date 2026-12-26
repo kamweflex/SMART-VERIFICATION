@@ -905,8 +905,16 @@ export async function fetchAllowlistedPdfFromUrl(rawUrl: string): Promise<Buffer
     const ct = (res.headers.get('content-type') || '').toLowerCase();
     if (ct.includes('application/json')) {
       const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      const dataNode = json['data'] && typeof json['data'] === 'object' ? json['data'] : json['result'] && typeof json['result'] === 'object' ? json['result'] : json;
-    const dataObj = dataNode as Record<string, unknown>;
+      let dataNode: unknown = json;
+    // Providers commonly wrap responses as {data:{...}}, {result:{...}},
+    // or {data:{result:{...}}}. Unwrap a few known envelope layers safely.
+    for (let depth = 0; depth < 4 && dataNode && typeof dataNode === 'object' && !Array.isArray(dataNode); depth++) {
+      const node = dataNode as Record<string, unknown>;
+      const nested = node['data'] ?? node['result'] ?? node['response'];
+      if (!nested || typeof nested !== 'object' || Array.isArray(nested)) break;
+      dataNode = nested;
+    }
+    const dataObj = (dataNode && typeof dataNode === 'object' && !Array.isArray(dataNode) ? dataNode : json) as Record<string, unknown>;
       const b64 =
         dataObj['pdf_base64'] ||
         dataObj['slip_base64'] ||
@@ -1009,6 +1017,14 @@ export async function fetchLiveProviderSlipPdf(params: {
     slip_type: params.slipType || 'regular',
     type: params.slipType || 'regular',
   };
+  // Honor the same Admin Console field mapping used by verification requests.
+  // Keep canonical keys as compatibility fallbacks while also emitting mapped
+  // provider keys, since provider implementations differ in their contracts.
+  for (const [ourKey, providerKeyRaw] of Object.entries(mapping.fieldMap || {})) {
+    const providerKey = providerKeyRaw.trim();
+    const value = payload[ourKey];
+    if (providerKey && value !== undefined) payload[providerKey] = value;
+  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), Math.min(config.timeoutMs, 15000));
