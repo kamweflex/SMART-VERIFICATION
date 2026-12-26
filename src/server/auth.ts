@@ -45,7 +45,14 @@ function parseCookies(header: string | undefined): Record<string, string> {
     const idx = part.indexOf('=');
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
-    const val = decodeURIComponent(part.slice(idx + 1).trim());
+    // Malformed percent-encoding in an untrusted Cookie header must not crash
+    // authentication middleware and turn one bad request into a 500 response.
+    let val: string;
+    try {
+      val = decodeURIComponent(part.slice(idx + 1).trim());
+    } catch {
+      continue;
+    }
     result[key] = val;
   }
   return result;
