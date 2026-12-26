@@ -346,11 +346,18 @@ export function extractAccountSummary(payload: Record<string, unknown>): Megadat
       break;
     }
   }
+  const normalizedBalance =
+    typeof rawBalance === 'string' ? rawBalance.replace(/,/g, '').replace(/[^0-9.-]/g, '') : rawBalance;
   const balanceAvailable =
     (typeof rawBalance === 'number' && Number.isFinite(rawBalance)) ||
     (typeof rawBalance === 'string' &&
       rawBalance.trim().length > 0 &&
-      Number.isFinite(Number(rawBalance.replace(/,/g, '').replace(/[^0-9.-]/g, ''))));
+      typeof normalizedBalance === 'string' &&
+      normalizedBalance.length > 0 &&
+      normalizedBalance !== '-' &&
+      normalizedBalance !== '.' &&
+      normalizedBalance !== '-.' &&
+      Number.isFinite(Number(normalizedBalance)));
   const rawWalletBalance = userObj['wallet_balance'] ?? rawBalance;
   const rawAccountBalance = userObj['Account_Balance'] ?? rawBalance;
 
