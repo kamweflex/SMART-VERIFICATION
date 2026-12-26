@@ -243,9 +243,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [recentVerifications, setRecentVerifications] = useState<VerificationHistoryItem[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [history, setHistory] = useState<VerificationHistoryItem[]>([]);
-  const [successHistoryFilter, setSuccessHistoryFilter] = useState<'ALL' | 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
-  const [failedHistoryFilter, setFailedHistoryFilter] = useState<'ALL' | 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
-  const [activeHistorySection, setActiveHistorySection] = useState<'successful' | 'failed'>('successful');
+  const [successHistoryFilter, setSuccessHistoryFilter] = useState<'ALL' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
+  const [failedHistoryFilter, setFailedHistoryFilter] = useState<'ALL' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
+  const [pendingHistoryFilter, setPendingHistoryFilter] = useState<'ALL' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
+  const [activeHistorySection, setActiveHistorySection] = useState<'successful' | 'failed' | 'pending'>('successful');
   const [walletTx, setWalletTx] = useState<WalletTransactionItem[]>([]);
   const [payments, setPayments] = useState<PaymentTransactionItem[]>([]);
   const [gatewayMode, setGatewayMode] = useState<'sandbox_test' | 'live_configured'>('sandbox_test');
@@ -1127,15 +1128,14 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const persRecent = history.filter((h) => h.serviceCode === 'nin_personalisation').slice(0, 15);
 
   const filterHistoryForSection = (
-    filter: 'ALL' | 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION',
-    section: 'successful' | 'failed',
+    filter: 'ALL' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION',
+    section: 'successful' | 'failed' | 'pending',
   ) => history.filter((h) => {
-    // Keep each section status-specific so records never appear in the wrong section.
+    // Keep each view status-specific so pending/ambiguous requests are not mislabelled as failures.
     if (section === 'successful' && h.status !== 'succeeded') return false;
     if (section === 'failed' && h.status !== 'failed') return false;
-    if (filter === 'PENDING') return h.status === 'pending' || h.status === 'processing' || h.status === 'needs_reconciliation';
-    if (filter === 'SUCCEEDED' || filter === 'SLIPS') return h.status === 'succeeded';
-    if (filter === 'FAILED') return h.status === 'failed';
+    if (section === 'pending' && !['pending', 'processing', 'needs_reconciliation'].includes(h.status)) return false;
+    if (filter === 'SLIPS') return h.status === 'succeeded' && !isSlipExpired(h.retentionExpiresAt);
     if (filter === 'PERSONALISATION') return h.serviceCode === 'nin_personalisation';
     if (filter === 'IPE') return h.serviceCode === 'ipe_clearance';
     if (filter === 'NIN') return h.serviceCategory === 'NIN';
@@ -1144,16 +1144,14 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     return true;
   });
 
-  const renderHistorySection = (section: 'successful' | 'failed') => {
+  const renderHistorySection = (section: 'successful' | 'failed' | 'pending') => {
     const isSuccessful = section === 'successful';
-    const filter = isSuccessful ? successHistoryFilter : failedHistoryFilter;
-    const setFilter = isSuccessful ? setSuccessHistoryFilter : setFailedHistoryFilter;
+    const isPending = section === 'pending';
+    const filter = isSuccessful ? successHistoryFilter : isPending ? pendingHistoryFilter : failedHistoryFilter;
+    const setFilter = isSuccessful ? setSuccessHistoryFilter : isPending ? setPendingHistoryFilter : setFailedHistoryFilter;
     const rows = filterHistoryForSection(filter, section);
     const filters = [
       { id: 'ALL', label: 'All History' },
-      { id: 'PENDING', label: 'Pending' },
-      { id: 'SUCCEEDED', label: 'Succeeded' },
-      { id: 'FAILED', label: 'Failed' },
       { id: 'SLIPS', label: 'Completed Slips' },
       { id: 'NIN', label: 'NIN & Slips' },
       { id: 'BVN', label: 'BVN' },
@@ -1165,12 +1163,12 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     return (
       <section aria-labelledby={`${section}-history-heading`} className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${isSuccessful ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'}`}>
-            {isSuccessful ? <CheckCircle2 className="h-5 w-5" /> : <AlertTriangle className="h-5 w-5" />}
+          <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${isSuccessful ? 'bg-emerald-100 text-emerald-800' : isPending ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-700'}`}>
+            {isSuccessful ? <CheckCircle2 className="h-5 w-5" /> : isPending ? <Clock className="h-5 w-5" /> : <AlertTriangle className="h-5 w-5" />}
           </div>
           <div>
             <h2 id={`${section}-history-heading`} className="font-display text-base font-bold text-[#083D1F]">
-              {isSuccessful ? 'Successful Verification' : 'Failed Verification'}
+              {isSuccessful ? 'Successful Verification' : isPending ? 'Pending Verification' : 'Failed Verification'}
             </h2>
             <p className="text-xs text-slate-500">{rows.length} {rows.length === 1 ? 'record' : 'records'}</p>
           </div>
@@ -1178,7 +1176,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-200/70 p-1">
-            {filters.map((f) => (
+            {filters.filter((f) => isSuccessful || f.id !== 'SLIPS').map((f) => (
               <button
                 key={f.id}
                 type="button"
@@ -1212,7 +1210,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 {rows.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">
-                      No records found for this filter in {isSuccessful ? 'successful' : 'failed'} verifications.
+                      No records found for this filter in {isSuccessful ? 'successful' : isPending ? 'pending' : 'failed'} verifications.
                     </td>
                   </tr>
                 ) : rows.map((row) => (
@@ -1822,7 +1820,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   type="button"
                   onClick={() => {
                     setSuccessHistoryFilter('ALL');
-                        setFailedHistoryFilter('ALL');
+                    setFailedHistoryFilter('ALL');
+                    setActiveHistorySection('successful');
                     setTab('history');
                   }}
                   className="group rounded-2xl bg-white border border-slate-200 hover:border-[#0D5C2F] hover:shadow-sm p-4 text-left transition-all"
@@ -1836,8 +1835,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setSuccessHistoryFilter('PENDING');
-                        setFailedHistoryFilter('PENDING');
+                    setPendingHistoryFilter('ALL');
+                    setActiveHistorySection('pending');
                     setTab('history');
                   }}
                   className="group rounded-2xl bg-white border border-slate-200 hover:border-amber-500 hover:shadow-sm p-4 text-left transition-all"
@@ -1853,6 +1852,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   onClick={() => {
                     setSuccessHistoryFilter('ALL');
                     setFailedHistoryFilter('ALL');
+                    setActiveHistorySection('successful');
                     setTab('history');
                   }}
                   className="group rounded-2xl bg-white border border-slate-200 hover:border-[#0D5C2F] hover:shadow-sm p-4 text-left transition-all"
@@ -1866,8 +1866,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setSuccessHistoryFilter('FAILED');
-                        setFailedHistoryFilter('FAILED');
+                    setFailedHistoryFilter('ALL');
+                    setActiveHistorySection('failed');
                     setTab('history');
                   }}
                   className="group rounded-2xl bg-white border border-slate-200 hover:border-red-400 hover:shadow-sm p-4 text-left transition-all"
