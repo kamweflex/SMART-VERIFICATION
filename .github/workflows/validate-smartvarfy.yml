@@ -27,5 +27,7 @@ jobs:
         run: bun install --frozen-lockfile
       - name: TypeScript check
         run: bun run lint
+      - name: Slip fallback PDF regression test
+        run: bun test src/server/slipGenerator.test.ts
       - name: Production build
         run: bun run build
