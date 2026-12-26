@@ -613,8 +613,17 @@ async function runConfiguredProviderAdapter(
   // Hubbu's published OpenAPI defines these verification paths and payloads.
   // Use these documented defaults when an admin has not overridden the route.
   const hubbuDefaults: Record<string, EndpointMappingEntry> = {
+    // Documented Hubbu endpoints. Admin-saved mappings always take precedence.
     'nin.verify': { path: '/nin/verify', method: 'POST' },
     'bvn.verify': { path: '/bvn/verify', method: 'POST' },
+    'ipe.clearance': { path: '/ipe/clearance', method: 'POST' },
+    'bvn.retrieval': { path: '/bvn/retrieval', method: 'POST' },
+    'nin.modification': { path: '/nin/modification', method: 'POST' },
+    'nin.personalisation': { path: '/nin/personalisation', method: 'POST' },
+    'nin.personalization': { path: '/nin/personalization', method: 'POST' },
+    'bvn.modification': { path: '/bvn/modification', method: 'POST' },
+    'slips.download': { path: '/slips/download', method: 'GET' },
+    'hubbu.balance': { path: '/balance', method: 'GET' },
   };
   const mapping =
     config.endpointMappings[input.providerOperation] ||
