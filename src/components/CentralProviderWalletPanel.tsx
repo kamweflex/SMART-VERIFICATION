@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { RefreshCw, ShieldCheck, Wallet, AlertCircle } from 'lucide-react';
-import { apiRequest, formatNaira } from '../lib/api.ts';
+import { apiRequest } from '../lib/api.ts';
 
 type ProviderBalance = {
   ok: boolean;
@@ -8,8 +8,26 @@ type ProviderBalance = {
   currency?: string;
   message?: string;
   checkedAt?: string;
-  account?: { accountBalance?: number; walletBalance?: number; bonusBalance?: number } | null;
+  account?: {
+    accountBalance?: number;
+    walletBalance?: number;
+    balanceAvailable?: boolean;
+    bonusBalance?: number;
+  } | null;
 };
+
+function formatProviderMoney(balance: number, currency = 'NGN'): string {
+  try {
+    return new Intl.NumberFormat('en-NG', {
+      style: 'currency',
+      currency,
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(balance);
+  } catch {
+    return `${currency} ${balance.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+}
 
 export const CentralProviderWalletPanel: React.FC = () => {
   const [hubbu, setHubbu] = useState<ProviderBalance | null>(null);
@@ -18,44 +36,65 @@ export const CentralProviderWalletPanel: React.FC = () => {
 
   const refresh = useCallback(async () => {
     setLoading(true);
-    const [hubbuResult, megadataResult] = await Promise.allSettled([
-      apiRequest<ProviderBalance>('/api/admin/hubbu/balance'),
-      apiRequest<ProviderBalance>('/api/admin/megadata4u/catalog?refresh=1'),
-    ]);
-    setHubbu(hubbuResult.status === 'fulfilled' ? hubbuResult.value : {
-      ok: false, message: hubbuResult.reason instanceof Error ? hubbuResult.reason.message : 'Unable to load Hubbu balance.',
-    });
-    if (megadataResult.status === 'fulfilled') {
-      const data = megadataResult.value as ProviderBalance & { account?: ProviderBalance['account'] };
-      const account = data.account;
-      setMegadata(account ? {
-        ok: true,
-        balance: Number(account.accountBalance ?? account.walletBalance ?? 0),
-        currency: 'NGN',
-        message: 'Live balance returned by Megadata4u.',
-      } : { ok: false, message: 'Megadata4u did not return an account balance.' });
-    } else {
-      setMegadata({ ok: false, message: megadataResult.reason instanceof Error ? megadataResult.reason.message : 'Unable to load Megadata4u balance.' });
+    try {
+      const [hubbuResult, megadataResult] = await Promise.allSettled([
+        apiRequest<ProviderBalance>('/api/admin/hubbu/balance'),
+        apiRequest<ProviderBalance>('/api/admin/megadata4u/catalog?refresh=1'),
+      ]);
+
+      setHubbu(hubbuResult.status === 'fulfilled' ? hubbuResult.value : {
+        ok: false,
+        message: hubbuResult.reason instanceof Error ? hubbuResult.reason.message : 'Unable to load Hubbu balance.',
+      });
+
+      if (megadataResult.status === 'fulfilled') {
+        const data = megadataResult.value;
+        const account = data.account;
+        const balance = account?.accountBalance ?? account?.walletBalance;
+        setMegadata(data.ok && account?.balanceAvailable === true && typeof balance === 'number' && Number.isFinite(balance)
+          ? {
+              ok: true,
+              balance,
+              currency: 'NGN',
+              message: 'Live balance returned by Megadata4u.',
+            }
+          : {
+              ok: false,
+              message: data.ok
+                ? 'Megadata4u did not return a verifiable account balance.'
+                : data.message || 'Unable to load Megadata4u balance.',
+            });
+      } else {
+        setMegadata({
+          ok: false,
+          message: megadataResult.reason instanceof Error ? megadataResult.reason.message : 'Unable to load Megadata4u balance.',
+        });
+      }
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  const card = (name: string, data: ProviderBalance | null) => (
-    <div className="rounded-xl border border-emerald-100 bg-white p-4 min-w-0">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-sm font-bold text-[#083D1F]">{name}</p>
-        <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${data?.ok ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
-          {data ? (data.ok ? 'Live' : 'Unavailable') : 'Loading'}
-        </span>
+  const card = (name: string, data: ProviderBalance | null) => {
+    const hasBalance = data?.ok === true && typeof data.balance === 'number' && Number.isFinite(data.balance);
+    const status = !data ? 'Loading' : hasBalance ? 'Live balance' : data.ok ? 'Connected · balance unavailable' : 'Unavailable';
+    return (
+      <div className="rounded-xl border border-emerald-100 bg-white p-4 min-w-0">
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-sm font-bold text-[#083D1F]">{name}</p>
+          <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${hasBalance ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}`}>
+            {status}
+          </span>
+        </div>
+        <p className="mt-3 font-mono text-2xl font-bold tracking-tight text-[#083D1F]">
+          {hasBalance ? formatProviderMoney(data.balance!, data.currency || 'NGN') : data ? '—' : '…'}
+        </p>
+        <p className="mt-2 text-xs leading-relaxed text-slate-500">{data?.message || 'Checking provider account balance…'}</p>
       </div>
-      <p className="mt-3 font-mono text-2xl font-bold tracking-tight text-[#083D1F]">
-        {data?.ok && typeof data.balance === 'number' ? formatNaira(Math.round(data.balance * 100)) : data?.ok === false ? '—' : '…'}
-      </p>
-      <p className="mt-2 text-xs leading-relaxed text-slate-500">{data?.message || 'Checking provider account balance…'}</p>
-    </div>
-  );
+    );
+  };
 
   return (
     <section className="rounded-2xl border border-emerald-200 bg-[#F4FAF6] p-4 sm:p-5 space-y-4">
