@@ -905,7 +905,8 @@ export async function fetchAllowlistedPdfFromUrl(rawUrl: string): Promise<Buffer
     const ct = (res.headers.get('content-type') || '').toLowerCase();
     if (ct.includes('application/json')) {
       const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-      const dataObj = (json['data'] && typeof json['data'] === 'object' ? json['data'] : json) as Record<string, unknown>;
+      const dataNode = json['data'] && typeof json['data'] === 'object' ? json['data'] : json['result'] && typeof json['result'] === 'object' ? json['result'] : json;
+    const dataObj = dataNode as Record<string, unknown>;
       const b64 =
         dataObj['pdf_base64'] ||
         dataObj['slip_base64'] ||
@@ -972,21 +973,39 @@ export async function fetchLiveProviderSlipPdf(params: {
   }
 
   const config = await getActiveProviderConfig();
-  if (config.environment === 'mock' || !config.isEnabled || !config.apiKey) return null;
+  if (config.environment === 'mock' || !config.isEnabled || !config.apiKey) {
+    console.warn('[official-slip] provider unavailable:', JSON.stringify({
+      reason: config.environment === 'mock' ? 'mock_environment' : !config.isEnabled ? 'provider_disabled' : 'api_key_missing',
+      configSource: config.source,
+    }));
+    return null;
+  }
 
   const baseCheck = validateProviderBaseUrl(config.baseUrl);
-  if (!baseCheck.valid || !baseCheck.normalized) return null;
+  if (!baseCheck.valid || !baseCheck.normalized) {
+    console.warn('[official-slip] invalid provider base URL:', baseCheck.reason || 'validation_failed');
+    return null;
+  }
 
   const mapping = config.endpointMappings['slips.download'];
-  if (!mapping || !mapping.path || !mapping.path.trim().startsWith('/')) return null;
+  if (!mapping || !mapping.path || !mapping.path.trim().startsWith('/')) {
+    console.warn('[official-slip] endpoint mapping missing or invalid:', JSON.stringify({
+      mappingPresent: Boolean(mapping),
+      pathPresent: Boolean(mapping?.path),
+    }));
+    return null;
+  }
 
   const cleanPath = mapping.path.trim();
   const method = mapping.method === 'GET' ? 'GET' : 'POST';
   const targetUrl = joinProviderUrl(baseCheck.normalized, cleanPath);
-  const refValue = params.transactionId || params.providerReference || params.reference;
+  // Hubbu may distinguish its provider reference from our transaction ID.
+  // Keep both fields accurate instead of overwriting them with the same value.
+  const referenceValue = params.providerReference || params.reference;
+  const transactionIdValue = params.transactionId || params.providerReference || params.reference;
   const payload: Record<string, string> = {
-    reference: refValue,
-    transaction_id: refValue,
+    reference: referenceValue,
+    transaction_id: transactionIdValue,
     slip_type: params.slipType || 'regular',
     type: params.slipType || 'regular',
   };
@@ -1014,7 +1033,15 @@ export async function fetchLiveProviderSlipPdf(params: {
       signal: controller.signal,
     });
 
-    if (!response.ok) return null;
+    if (!response.ok) {
+      console.warn('[official-slip] provider endpoint returned non-success status:', JSON.stringify({
+        status: response.status,
+        method,
+        path: cleanPath,
+        contentType: response.headers.get('content-type') || '',
+      }));
+      return null;
+    }
     const contentType = (response.headers.get('content-type') || '').toLowerCase();
 
     if (contentType.includes('application/pdf') || contentType.includes('application/octet-stream')) {
@@ -1022,6 +1049,10 @@ export async function fetchLiveProviderSlipPdf(params: {
       if (buf.length > 16 && buf.length <= 14_000_000 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
         return buf;
       }
+      console.warn('[official-slip] provider response declared PDF but did not contain a valid PDF signature:', JSON.stringify({
+        status: response.status,
+        contentType,
+      }));
       return null;
     }
 
@@ -1056,8 +1087,15 @@ export async function fetchLiveProviderSlipPdf(params: {
     if (typeof url === 'string' && url.trim().startsWith('https://')) {
       return await fetchAllowlistedPdfFromUrl(url.trim());
     }
+    console.warn('[official-slip] provider endpoint returned an unrecognized PDF response:', JSON.stringify({
+      status: response.status,
+      contentType,
+      bodyBytes: rawBytes.length,
+      jsonParsed: text.startsWith('{'),
+    }));
     return null;
-  } catch {
+  } catch (error) {
+    console.warn('[official-slip] provider request failed:', error instanceof Error ? error.name : 'unknown_error');
     return null;
   } finally {
     clearTimeout(timeout);
