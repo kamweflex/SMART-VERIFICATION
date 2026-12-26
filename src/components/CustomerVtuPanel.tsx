@@ -459,7 +459,7 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
         })}
       </div>
 
-      {subTab !== 'history' ? (
+      {subTab !== 'history' && subTab !== 'exam' ? (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
           <div className="rounded-2xl border border-slate-200 bg-white p-5 lg:col-span-2">
             {subTab === 'data' && (
@@ -964,6 +964,11 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
               Failed orders are automatically refunded to your wallet.
             </p>
           </div>
+        </div>
+      ) : subTab === 'exam' ? (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
+          <h3 className="font-display text-lg font-bold">Result Checker PINs are coming soon</h3>
+          <p className="mt-2 text-sm leading-6">WAEC, NECO and NABTEB PIN purchases will be enabled after Megadata4u confirms the official endpoint and response format. No payment can be made for this service yet.</p>
         </div>
       ) : (
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
