@@ -243,7 +243,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [recentVerifications, setRecentVerifications] = useState<VerificationHistoryItem[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [history, setHistory] = useState<VerificationHistoryItem[]>([]);
-  const [historyFilter, setHistoryFilter] = useState<'ALL' | 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
+  const [successHistoryFilter, setSuccessHistoryFilter] = useState<'ALL' | 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
+  const [failedHistoryFilter, setFailedHistoryFilter] = useState<'ALL' | 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION'>('ALL');
   const [walletTx, setWalletTx] = useState<WalletTransactionItem[]>([]);
   const [payments, setPayments] = useState<PaymentTransactionItem[]>([]);
   const [gatewayMode, setGatewayMode] = useState<'sandbox_test' | 'live_configured'>('sandbox_test');
@@ -1124,19 +1125,140 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const ipeRecent = history.filter((h) => h.serviceCode === 'ipe_clearance').slice(0, 15);
   const persRecent = history.filter((h) => h.serviceCode === 'nin_personalisation').slice(0, 15);
 
-  const filteredHistory = history.filter((h) => {
-    if (historyFilter === 'PENDING') {
-      return h.status === 'pending' || h.status === 'processing' || h.status === 'needs_reconciliation';
-    }
-    if (historyFilter === 'SUCCEEDED' || historyFilter === 'SLIPS') return h.status === 'succeeded';
-    if (historyFilter === 'FAILED') return h.status === 'failed';
-    if (historyFilter === 'PERSONALISATION') return h.serviceCode === 'nin_personalisation';
-    if (historyFilter === 'IPE') return h.serviceCode === 'ipe_clearance';
-    if (historyFilter === 'NIN') return h.serviceCategory === 'NIN';
-    if (historyFilter === 'BVN') return h.serviceCategory === 'BVN';
-    if (historyFilter === 'CAC') return h.serviceCategory === 'CAC';
+  const filterHistoryForSection = (
+    filter: 'ALL' | 'PENDING' | 'SUCCEEDED' | 'FAILED' | 'SLIPS' | 'NIN' | 'BVN' | 'CAC' | 'IPE' | 'PERSONALISATION',
+    section: 'successful' | 'failed',
+  ) => history.filter((h) => {
+    // Keep each section status-specific so records never appear in the wrong section.
+    if (section === 'successful' && h.status !== 'succeeded') return false;
+    if (section === 'failed' && h.status !== 'failed') return false;
+    if (filter === 'PENDING') return h.status === 'pending' || h.status === 'processing' || h.status === 'needs_reconciliation';
+    if (filter === 'SUCCEEDED' || filter === 'SLIPS') return h.status === 'succeeded';
+    if (filter === 'FAILED') return h.status === 'failed';
+    if (filter === 'PERSONALISATION') return h.serviceCode === 'nin_personalisation';
+    if (filter === 'IPE') return h.serviceCode === 'ipe_clearance';
+    if (filter === 'NIN') return h.serviceCategory === 'NIN';
+    if (filter === 'BVN') return h.serviceCategory === 'BVN';
+    if (filter === 'CAC') return h.serviceCategory === 'CAC';
     return true;
   });
+
+  const renderHistorySection = (section: 'successful' | 'failed') => {
+    const isSuccessful = section === 'successful';
+    const filter = isSuccessful ? successHistoryFilter : failedHistoryFilter;
+    const setFilter = isSuccessful ? setSuccessHistoryFilter : setFailedHistoryFilter;
+    const rows = filterHistoryForSection(filter, section);
+    const filters = [
+      { id: 'ALL', label: 'All History' },
+      { id: 'PENDING', label: 'Pending' },
+      { id: 'SUCCEEDED', label: 'Succeeded' },
+      { id: 'FAILED', label: 'Failed' },
+      { id: 'SLIPS', label: 'Completed Slips' },
+      { id: 'NIN', label: 'NIN & Slips' },
+      { id: 'BVN', label: 'BVN' },
+      { id: 'CAC', label: 'CAC' },
+      { id: 'IPE', label: 'IPE Clearance' },
+      { id: 'PERSONALISATION', label: 'Personalization' },
+    ] as const;
+
+    return (
+      <section aria-labelledby={`${section}-history-heading`} className="space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${isSuccessful ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'}`}>
+            {isSuccessful ? <CheckCircle2 className="h-5 w-5" /> : <AlertTriangle className="h-5 w-5" />}
+          </div>
+          <div>
+            <h2 id={`${section}-history-heading`} className="font-display text-base font-bold text-[#083D1F]">
+              {isSuccessful ? 'Successful Verification' : 'Failed Verification'}
+            </h2>
+            <p className="text-xs text-slate-500">{rows.length} {rows.length === 1 ? 'record' : 'records'}</p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-200/70 p-1">
+            {filters.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFilter(f.id)}
+                aria-pressed={filter === f.id}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${filter === f.id ? 'bg-white text-[#083D1F] shadow-sm' : 'text-slate-600 hover:text-[#083D1F]'}`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+          <button type="button" onClick={loadHistory} className="text-xs font-semibold text-[#0D5C2F] hover:underline">
+            Refresh
+          </button>
+        </div>
+
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                  <th className="px-4 py-3">Reference / Date</th>
+                  <th className="px-4 py-3">Service</th>
+                  <th className="px-4 py-3">Masked ID</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Cost (₦)</th>
+                  <th className="px-4 py-3 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-xs text-slate-500">
+                      No records found for this filter in {isSuccessful ? 'successful' : 'failed'} verifications.
+                    </td>
+                  </tr>
+                ) : rows.map((row) => (
+                  <tr key={row.reference} className="hover:bg-[#F3F6F4]">
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-slate-700">
+                      {row.reference}
+                      <span className="block font-sans text-[11px] text-slate-500">{formatDateTime(row.createdAt)}</span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 font-semibold text-[#083D1F]">
+                      {row.serviceName}
+                      {row.slipType && <span className="block text-[11px] font-normal text-slate-500">{formatSlipLabel(row.slipType)}</span>}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-xs tabular-nums text-slate-600">{row.maskedIdentifier}</td>
+                    <td className="px-4 py-3"><StatusText status={row.status} /></td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums">{(row.amountChargedKobo / 100).toFixed(2)}</td>
+                    <td className="space-x-2 whitespace-nowrap px-4 py-3 text-right">
+                      {row.status === 'succeeded' && !isSlipExpired(row.retentionExpiresAt) ? (
+                        <button
+                          type="button"
+                          disabled={downloadingSlipRef === row.reference}
+                          onClick={() => downloadSlip(row.reference, 'slip')}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#0D5C2F] px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-60"
+                        >
+                          {downloadingSlipRef === row.reference ? <Loader2 className="h-3 w-3 animate-spin" /> : <Download className="h-3 w-3" />}
+                          PDF Slip
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={downloadingSlipRef === row.reference}
+                          onClick={() => downloadSlip(row.reference, 'receipt')}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-[#083D1F] disabled:opacity-60"
+                        >
+                          <Download className="h-3 w-3" /> Receipt
+                        </button>
+                      )}
+                      <button type="button" onClick={() => openReceipt(row.reference)} className="text-xs font-semibold text-[#0D5C2F] hover:underline">View</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    );
+  };
 
   const activeSlipPrice = NIN_SLIPS.find((s) => s.id === ninSlip)?.priceKobo || 15000;
   const validationService = findService('nin_validation');
@@ -1531,7 +1653,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       label="Slip History"
                       sub="Download PDF"
                       onClick={() => {
-                        setHistoryFilter('NIN');
+                        setSuccessHistoryFilter('NIN');
+                        setFailedHistoryFilter('NIN');
                         setTab('history');
                       }}
                     />
@@ -1673,7 +1796,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       imageAlt="History"
                       label="History"
                       onClick={() => {
-                        setHistoryFilter('ALL');
+                        setSuccessHistoryFilter('ALL');
+                        setFailedHistoryFilter('ALL');
                         setTab('history');
                       }}
                     />
@@ -1682,7 +1806,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       imageAlt="Personalization History"
                       label="Personalization History"
                       onClick={() => {
-                        setHistoryFilter('PERSONALISATION');
+                        setSuccessHistoryFilter('PERSONALISATION');
+                        setFailedHistoryFilter('PERSONALISATION');
                         setTab('history');
                       }}
                     />
@@ -1695,7 +1820,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setHistoryFilter('ALL');
+                    setSuccessHistoryFilter('ALL');
+                        setFailedHistoryFilter('ALL');
                     setTab('history');
                   }}
                   className="group rounded-2xl bg-white border border-slate-200 hover:border-[#0D5C2F] hover:shadow-sm p-4 text-left transition-all"
@@ -1709,7 +1835,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setHistoryFilter('PENDING');
+                    setSuccessHistoryFilter('PENDING');
+                        setFailedHistoryFilter('PENDING');
                     setTab('history');
                   }}
                   className="group rounded-2xl bg-white border border-slate-200 hover:border-amber-500 hover:shadow-sm p-4 text-left transition-all"
@@ -1723,7 +1850,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setHistoryFilter('SUCCEEDED');
+                    setSuccessHistoryFilter('ALL');
+                    setFailedHistoryFilter('ALL');
                     setTab('history');
                   }}
                   className="group rounded-2xl bg-white border border-slate-200 hover:border-[#0D5C2F] hover:shadow-sm p-4 text-left transition-all"
@@ -1737,7 +1865,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    setHistoryFilter('FAILED');
+                    setSuccessHistoryFilter('FAILED');
+                        setFailedHistoryFilter('FAILED');
                     setTab('history');
                   }}
                   className="group rounded-2xl bg-white border border-slate-200 hover:border-red-400 hover:shadow-sm p-4 text-left transition-all"
@@ -1757,7 +1886,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setHistoryFilter('ALL');
+                      setSuccessHistoryFilter('ALL');
+                        setFailedHistoryFilter('ALL');
                       setTab('history');
                     }}
                     className="text-xs font-semibold text-[#0D5C2F] hover:underline"
@@ -2082,7 +2212,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setHistoryFilter('NIN');
+                      setSuccessHistoryFilter('NIN');
+                        setFailedHistoryFilter('NIN');
                       setTab('history');
                     }}
                     className="px-3.5 py-1.5 rounded-lg bg-slate-600 hover:bg-slate-700 text-xs font-semibold text-white"
@@ -2413,7 +2544,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setHistoryFilter('PERSONALISATION');
+                      setSuccessHistoryFilter('PERSONALISATION');
+                        setFailedHistoryFilter('PERSONALISATION');
                       setTab('history');
                     }}
                     className="text-xs font-semibold text-[#0D5C2F] hover:underline"
@@ -2569,7 +2701,8 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   <button
                     type="button"
                     onClick={() => {
-                      setHistoryFilter('IPE');
+                      setSuccessHistoryFilter('IPE');
+                        setFailedHistoryFilter('IPE');
                       setTab('history');
                     }}
                     className="text-xs font-semibold text-[#0D5C2F] hover:underline"
@@ -2758,135 +2891,17 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
           {/* ===================== TAB: HISTORY & RECEIPTS ===================== */}
           {tab === 'history' && (
-            <div className="space-y-4">
+            <div className="space-y-8">
               <button
                 type="button"
                 onClick={handleBack}
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0D5C2F] hover:underline"
               >
-                <ArrowLeft className="w-3.5 h-3.5" /> Back
+                <ArrowLeft className="h-3.5 w-3.5" /> Back
               </button>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 rounded-xl">
-                  {([
-                    { id: 'ALL', label: 'All History' },
-                    { id: 'PENDING', label: 'Pending' },
-                    { id: 'SUCCEEDED', label: 'Succeeded' },
-                    { id: 'FAILED', label: 'Failed' },
-                    { id: 'SLIPS', label: 'Completed Slips' },
-                    { id: 'NIN', label: 'NIN & Slips' },
-                    { id: 'BVN', label: 'BVN' },
-                    { id: 'CAC', label: 'CAC' },
-                    { id: 'IPE', label: 'IPE Clearance' },
-                    { id: 'PERSONALISATION', label: 'Personalization' },
-                  ] as const).map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      onClick={() => setHistoryFilter(f.id)}
-                      className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
-                        historyFilter === f.id ? 'bg-white text-[#083D1F] shadow-sm' : 'text-slate-600 hover:text-[#083D1F]'
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-                <button type="button" onClick={loadHistory} className="text-xs font-semibold text-[#0D5C2F] hover:underline">
-                  Refresh
-                </button>
-              </div>
 
-              <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-sm">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
-                        <th className="py-3 px-4">Reference / Date</th>
-                        <th className="py-3 px-4">Service</th>
-                        <th className="py-3 px-4">Masked ID</th>
-                        <th className="py-3 px-4">Status</th>
-                        <th className="py-3 px-4 text-right">Cost (₦)</th>
-                        <th className="py-3 px-4 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {filteredHistory.length === 0 ? (
-                        <tr>
-                          <td colSpan={6} className="py-8 px-4 text-center text-slate-500 text-xs">
-                            No records found for this filter.
-                          </td>
-                        </tr>
-                      ) : (
-                        filteredHistory.map((row) => (
-                          <tr key={row.reference} className="hover:bg-[#F3F6F4]">
-                            <td className="py-3 px-4 font-mono text-xs text-slate-700 whitespace-nowrap">
-                              {row.reference}
-                              <span className="block text-[11px] font-sans text-slate-500">{formatDateTime(row.createdAt)}</span>
-                            </td>
-                            <td className="py-3 px-4 font-semibold text-[#083D1F] whitespace-nowrap">
-                              {row.serviceName}
-                              {row.slipType && (
-                                <span className="block text-[11px] font-normal text-slate-500">{formatSlipLabel(row.slipType)}</span>
-                              )}
-                            </td>
-                            <td className="py-3 px-4 font-mono text-xs text-slate-600 tabular-nums whitespace-nowrap">
-                              {row.maskedIdentifier}
-                            </td>
-                            <td className="py-3 px-4"><StatusText status={row.status} /></td>
-                            <td className="py-3 px-4 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap">
-                              {(row.amountChargedKobo / 100).toFixed(2)}
-                            </td>
-                            <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
-                              {(row.status === 'needs_reconciliation' || row.status === 'processing') && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleReconcile(row.reference)}
-                                  className="text-xs font-semibold text-amber-700 hover:underline"
-                                >
-                                  Check Status
-                                </button>
-                              )}
-                              {row.status === 'succeeded' && !isSlipExpired(row.retentionExpiresAt) ? (
-                                <button
-                                  type="button"
-                                  disabled={downloadingSlipRef === row.reference}
-                                  onClick={() => downloadSlip(row.reference, 'slip')}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#0D5C2F] hover:bg-[#0A4B26] text-white text-xs font-semibold disabled:opacity-60"
-                                >
-                                  {downloadingSlipRef === row.reference ? (
-                                    <Loader2 className="w-3 h-3 animate-spin" />
-                                  ) : (
-                                    <Download className="w-3 h-3" />
-                                  )}
-                                  PDF Slip
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={downloadingSlipRef === row.reference}
-                                  onClick={() => downloadSlip(row.reference, 'receipt')}
-                                  className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-[#083D1F]"
-                                >
-                                  <Download className="w-3 h-3" />
-                                  Receipt
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => openReceipt(row.reference)}
-                                className="text-xs font-semibold text-[#0D5C2F] hover:underline"
-                              >
-                                View
-                              </button>
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+              {renderHistorySection('successful')}
+              {renderHistorySection('failed')}
             </div>
           )}
 
