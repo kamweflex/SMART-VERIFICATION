@@ -255,11 +255,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [dedicatedAccount, setDedicatedAccount] = useState<{
     accountName: string | null; accountNumber: string | null; bankName: string | null; status: string; failureReason?: string | null;
   } | null>(null);
-  const [dvaProviders, setDvaProviders] = useState<Array<{ name: string; slug: string }>>([]);
-  const [dvaBankSlug, setDvaBankSlug] = useState('');
   const [dvaBvn, setDvaBvn] = useState('');
-  const [dvaLinkedAccount, setDvaLinkedAccount] = useState('');
-  const [dvaBankCode, setDvaBankCode] = useState('');
   const [dvaConsent, setDvaConsent] = useState(false);
   const [dvaLoading, setDvaLoading] = useState(false);
 
@@ -427,15 +423,6 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       setWalletTx(data.transactions);
       setPayments(data.payments);
       setDedicatedAccount(data.dedicatedAccount || null);
-      if (data.gateway.mode === 'live_configured') {
-        try {
-          const providerData = await apiRequest<{ providers: Array<{ name: string; slug: string }> }>('/api/customer/wallet/dedicated-account/providers');
-          setDvaProviders(providerData.providers);
-          setDvaBankSlug((current) => current || providerData.providers[0]?.slug || '');
-        } catch {
-          setDvaProviders([]);
-        }
-      }
       setGatewayMode(data.gateway.mode);
       setGatewayKeyNeedsResave(Boolean(data.gateway.keyNeedsResave));
     } catch (err) {
@@ -960,20 +947,6 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       setFeedback({ kind: 'error', text: 'Enter a valid 11-digit BVN (not NIN).' });
       return;
     }
-    const trimmedAcc = dvaLinkedAccount.trim();
-    const trimmedCode = dvaBankCode.trim();
-    if ((trimmedAcc && !trimmedCode) || (!trimmedAcc && trimmedCode)) {
-      setFeedback({ kind: 'error', text: 'Enter both linked bank account number and bank code, or leave both blank.' });
-      return;
-    }
-    if (trimmedAcc && !/^\d{10}$/.test(trimmedAcc)) {
-      setFeedback({ kind: 'error', text: 'Linked bank account number must be 10 digits.' });
-      return;
-    }
-    if (trimmedCode && !/^\d{3,10}$/.test(trimmedCode)) {
-      setFeedback({ kind: 'error', text: 'Bank code must be 3 to 10 digits.' });
-      return;
-    }
     setDvaLoading(true);
     try {
       const result = await apiRequest<{ status?: string; message: string; account?: typeof dedicatedAccount }>(
@@ -981,18 +954,12 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
         {
           method: 'POST',
           body: JSON.stringify({
-            preferredBank: dvaBankSlug,
             bvn: dvaBvn,
-            ...(trimmedAcc && trimmedCode
-              ? { accountNumber: trimmedAcc, bankCode: trimmedCode }
-              : {}),
             consentAccepted: true,
           }),
         },
       );
       setDvaBvn('');
-      setDvaLinkedAccount('');
-      setDvaBankCode('');
       setDvaConsent(false);
       setFeedback({ kind: 'success', text: result.message });
       await loadWallet();
@@ -2961,39 +2928,16 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       <p className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900">Dedicated accounts require an enabled live Paystack account. Sandbox mode cannot issue real bank account numbers.</p>
                     ) : (
                       <form onSubmit={handleRequestDedicatedAccount} className="space-y-3">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">Receiving bank</label>
-                            <select required value={dvaBankSlug} onChange={(e) => setDvaBankSlug(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm">
-                              <option value="">Select available bank</option>
-                              {dvaProviders.map((provider) => <option key={provider.slug} value={provider.slug}>{provider.name}</option>)}
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">BVN (11 digits, not NIN)</label>
-                            <input required inputMode="numeric" maxLength={11} value={dvaBvn} onChange={(e) => setDvaBvn(e.target.value.replace(/\D/g, '').slice(0, 11))} placeholder="Enter your 11-digit BVN" className="w-full rounded-xl border border-slate-300 px-3 py-3 font-mono text-sm" />
-                          </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">BVN (11 digits, not NIN)</label>
+                          <input required inputMode="numeric" maxLength={11} autoComplete="off" value={dvaBvn} onChange={(e) => setDvaBvn(e.target.value.replace(/\D/g, '').slice(0, 11))} placeholder="Enter your 11-digit BVN" className="w-full rounded-xl border border-slate-300 px-3 py-3 font-mono text-sm" />
+                          <p className="mt-1.5 text-xs text-slate-500">Your account name is taken from your SmartVarfy profile and sent to Paystack with your consent.</p>
                         </div>
-                        <details className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
-                          <summary className="cursor-pointer text-xs font-semibold text-slate-700">
-                            Optional: Linked bank account &amp; bank code (only if Paystack requires it)
-                          </summary>
-                          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
-                              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Linked bank account number</label>
-                              <input inputMode="numeric" maxLength={10} value={dvaLinkedAccount} onChange={(e) => setDvaLinkedAccount(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="10-digit account" className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-mono text-sm" />
-                            </div>
-                            <div>
-                              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Bank code</label>
-                              <input inputMode="numeric" maxLength={10} value={dvaBankCode} onChange={(e) => setDvaBankCode(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="Linked bank code" className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-mono text-sm" />
-                            </div>
-                          </div>
-                        </details>
                         <label className="flex items-start gap-2 text-xs text-slate-700">
                           <input type="checkbox" checked={dvaConsent} onChange={(e) => setDvaConsent(e.target.checked)} className="mt-0.5" />
                           <span>I authorize SmartVarfy to send my BVN securely to Paystack to verify my identity and generate a dedicated virtual account. SmartVarfy does not store my BVN or linked bank account number.</span>
                         </label>
-                        <button type="submit" disabled={dvaLoading || !dvaBankSlug} className="px-5 py-3 rounded-xl bg-[#0D5C2F] text-white text-sm font-semibold disabled:opacity-60 hover:bg-[#0A4B26]">
+                        <button type="submit" disabled={dvaLoading || !/^\d{11}$/.test(dvaBvn) || !dvaConsent} className="px-5 py-3 rounded-xl bg-[#0D5C2F] text-white text-sm font-semibold disabled:opacity-60 hover:bg-[#0A4B26]">
                           {dvaLoading ? 'Generating account…' : 'Generate Virtual Account'}
                         </button>
                       </form>
