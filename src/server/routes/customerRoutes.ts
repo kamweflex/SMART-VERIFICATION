@@ -1511,12 +1511,10 @@ router.post('/customer/wallet/initialize-funding', requireAuth, async (req: Auth
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     })}`;
-    await createNotification({
-      userId,
-      title: paystack.mode === 'sandbox_test' ? 'Sandbox Deposit Initiated' : 'Paystack Deposit Initiated',
-      message: `Deposit of ${formattedNaira} initiated. Reference: ${reference}.`,
-      type: 'info',
-    });
+    // Do not expose or notify the customer of a transaction reference before payment succeeds.
+    // The reference remains stored internally so the callback/webhook can securely verify payment.
+    // settleVerifiedPayment sends the reference to the customer's Notification Bell only after
+    // Paystack confirms success and the wallet credit is committed.
 
     res.status(201).json({
       payment,
@@ -1525,8 +1523,8 @@ router.post('/customer/wallet/initialize-funding', requireAuth, async (req: Auth
       gatewayProvider: 'paystack',
       message:
         paystack.mode === 'sandbox_test'
-          ? 'Sandbox deposit initialized. Your reference has been sent to your Notification Bell.'
-          : 'Redirecting to Paystack checkout. Your reference has been sent to your Notification Bell.',
+          ? 'Deposit session ready. Complete the test flow to confirm the deposit.'
+          : 'Checkout is ready. Complete payment on Paystack; your reference will appear after successful confirmation.',
     });
   } catch (error) {
     console.error('Initialize funding error:', error instanceof Error ? error.message : 'unknown');

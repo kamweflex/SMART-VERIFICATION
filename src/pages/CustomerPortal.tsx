@@ -2894,7 +2894,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   <div className="mt-4 rounded-xl bg-[#EEF6F1] border border-[#C6E0D0] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="text-xs text-[#083D1F]">
                       <p className="font-semibold">Paystack Deposit Pending Confirmation</p>
-                      <p className="mt-0.5 text-slate-700">Your reference code has been sent to your Notification Bell. After completing payment on Paystack, tap Verify Payment to credit your wallet.</p>
+                      <p className="mt-0.5 text-slate-700">Complete payment on Paystack. Your transaction reference will appear in your Notification Bell only after payment is successfully confirmed.</p>
                     </div>
                     <div className="flex flex-wrap gap-2 shrink-0">
                       {isAllowedPaystackUrl(paystackCheckoutUrl) && (
@@ -2922,7 +2922,7 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                   <div className="mt-4 rounded-xl bg-amber-50 border border-amber-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="text-xs text-amber-900">
                       <p className="font-semibold">Sandbox Deposit Pending</p>
-                      <p className="mt-0.5">Your reference code has been sent to your Notification Bell.</p>
+                      <p className="mt-0.5">The reference will be shown after the deposit is successfully confirmed.</p>
                     </div>
                     <button
                       type="button"
