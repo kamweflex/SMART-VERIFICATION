@@ -69,20 +69,28 @@ router.get('/services', async (_req, res) => {
       .orderBy(asc(verificationServices.sortOrder));
 
     const provider = await getActiveProviderConfig();
-    const publicServices = services.map(({ providerOperation, code, ...rest }) => {
-      const hubbuDefaultReady =
-        provider.providerName.trim().toLowerCase() === 'hubbu' &&
-        (providerOperation === 'nin.verify' || providerOperation === 'bvn.verify');
+    const publicServices = services.map(({ providerOperation, category, ...rest }) => {
+      const isHubbu = provider.providerName.trim().toLowerCase() === 'hubbu';
       const isProduction = process.env['NODE_ENV'] === 'production';
-      const hasLiveCredentials =
-        provider.environment !== 'mock' && !provider.keyMissingInLiveMode && Boolean(provider.apiKey);
+      const hasConfiguredCredentials =
+        provider.isEnabled &&
+        provider.environment !== 'mock' &&
+        !provider.keyMissingInLiveMode &&
+        Boolean(provider.baseUrl) &&
+        Boolean(provider.apiKey);
+      const isProductionLive = !isProduction || provider.environment === 'live';
+      const hasExplicitEndpoint = Boolean(provider.endpointMappings[providerOperation]?.path?.trim().startsWith('/'));
+      // BVN operations require an explicitly configured provider endpoint; do not
+      // infer live BVN access from the generic Hubbu default route.
+      const operationReady =
+        category === 'BVN'
+          ? hasExplicitEndpoint
+          : (isHubbu && providerOperation === 'nin.verify') || hasExplicitEndpoint;
       return {
         ...rest,
         isProviderReady:
           (!isProduction && provider.environment === 'mock') ||
-          (hasLiveCredentials &&
-            (hubbuDefaultReady ||
-              Boolean(provider.endpointMappings[providerOperation]?.path?.trim().startsWith('/')))),
+          (hasConfiguredCredentials && isProductionLive && operationReady),
       };
     });
     res.json({
@@ -384,6 +392,29 @@ router.post('/customer/verifications', requireAuth, verifyLimiter, async (req: A
     const idHash = hmacIdentifier(`${service.code}:${rawIdentifier}`);
     const requestRef = generateReference('VER');
     const provider = await getActiveProviderConfig();
+
+    // Production BVN access must use an explicitly configured endpoint with live
+    // credentials and an enabled provider. Never fall back to an inferred route.
+    // This preflight happens before request creation and before any wallet debit.
+    if (service.category === 'BVN' && process.env['NODE_ENV'] === 'production') {
+      const hasExplicitEndpoint = Boolean(
+        provider.endpointMappings[service.providerOperation]?.path?.trim().startsWith('/'),
+      );
+      const bvnProviderReady =
+        provider.isEnabled &&
+        provider.environment === 'live' &&
+        !provider.keyMissingInLiveMode &&
+        Boolean(provider.baseUrl) &&
+        Boolean(provider.apiKey) &&
+        hasExplicitEndpoint;
+      if (!bvnProviderReady) {
+        res.status(503).json({
+          error: 'BVN verification is not available until an authorized live provider endpoint and credentials are configured. No request was sent and no wallet charge was made.',
+          code: 'BVN_PROVIDER_NOT_READY',
+        });
+        return;
+      }
+    }
 
     // 4. Check current funds, then reserve the idempotency key without charging.
     // The wallet is debited only after the provider confirms success.
