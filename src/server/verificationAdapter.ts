@@ -1063,7 +1063,8 @@ export async function fetchLiveProviderSlipPdf(params: {
 
     const text = rawBytes.toString('utf8').trim();
     const json = text.startsWith('{') ? (JSON.parse(text) as Record<string, unknown>) : {};
-    const dataObj = (json['data'] && typeof json['data'] === 'object' ? json['data'] : json) as Record<string, unknown>;
+    const dataNode = json['data'] && typeof json['data'] === 'object' ? json['data'] : json['result'] && typeof json['result'] === 'object' ? json['result'] : json;
+    const dataObj = dataNode as Record<string, unknown>;
     const b64 =
       dataObj['pdf_base64'] ||
       dataObj['slip_base64'] ||
