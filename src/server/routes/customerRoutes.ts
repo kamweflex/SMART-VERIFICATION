@@ -1263,6 +1263,7 @@ router.get('/customer/verifications/:reference/slip', requireAuth, async (req: A
       status: row.status,
       environment: row.environment,
       isMockResult: row.environment === 'mock',
+      isGeneratedFallback: requestedSource === 'generated' && row.environment !== 'mock',
       amountChargedKobo: row.amountChargedKobo,
       providerReference: row.providerReference,
       providerStatus: row.providerStatus,
