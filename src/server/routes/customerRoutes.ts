@@ -76,12 +76,13 @@ router.get('/services', async (_req, res) => {
       const hubbuDefaultReady =
         provider.providerName.trim().toLowerCase() === 'hubbu' &&
         (providerOperation === 'nin.verify' || providerOperation === 'bvn.verify');
+      const isProduction = process.env['NODE_ENV'] === 'production';
       const hasLiveCredentials =
-        provider.environment === 'mock' || (!provider.keyMissingInLiveMode && Boolean(provider.apiKey));
+        provider.environment !== 'mock' && !provider.keyMissingInLiveMode && Boolean(provider.apiKey);
       return {
         ...rest,
         isProviderReady:
-          provider.environment === 'mock' ||
+          (!isProduction && provider.environment === 'mock') ||
           (hasLiveCredentials &&
             (hubbuDefaultReady ||
               Boolean(provider.endpointMappings[providerOperation]?.path?.trim().startsWith('/')))),
