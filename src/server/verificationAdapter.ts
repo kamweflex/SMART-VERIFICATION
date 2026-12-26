@@ -491,43 +491,51 @@ export function extractSafeProviderFields(payload: unknown): Record<string, stri
     extracted['responseCode'] = verifMeta['response_code'].trim();
   }
 
-  // Capture provider-supplied official PDF slip (base64) or slip URL (stored AES-256-GCM encrypted in verification_results)
-  const nestedResultData = (
-    resultObj['data'] && typeof resultObj['data'] === 'object' ? resultObj['data'] : {}
-  ) as Record<string, unknown>;
-  const pdfCandidate =
-    data['pdf_base64'] ||
-    data['slip_base64'] ||
-    data['pdf_data'] ||
-    data['slip_data'] ||
-    data['pdf'] ||
-    resultObj['pdf_base64'] ||
-    resultObj['slip_base64'] ||
-    resultObj['pdf'] ||
-    nestedResultData['pdf_base64'] ||
-    nestedResultData['slip_base64'] ||
-    root['pdf_base64'] ||
-    root['slip_base64'];
-  if (typeof pdfCandidate === 'string' && pdfCandidate.trim().length > 32 && pdfCandidate.length <= 14_000_000) {
-    extracted['pdfBase64'] = pdfCandidate.replace(/^data:application\/pdf;base64,/i, '').replace(/\s+/g, '');
+  // Capture provider-supplied official PDF slip (base64) or slip URL.
+  // Providers may nest these fields under data/result/response/user_data; walk
+  // bounded JSON objects instead of only checking a handful of hard-coded levels.
+  const responseQueue: Array<{ value: unknown; depth: number }> = [
+    { value: root, depth: 0 },
+    { value: data, depth: 0 },
+    { value: resultObj, depth: 0 },
+    { value: userData, depth: 0 },
+  ];
+  const visitedResponseNodes = new Set<object>();
+  let pdfCandidate: string | null = null;
+  let urlCandidate: string | null = null;
+  const pdfKeys = new Set(['pdf_base64', 'slip_base64', 'pdf_data', 'slip_data', 'pdf', 'pdfbase64', 'slipbase64', 'base64_pdf']);
+  const urlKeys = new Set(['download_url', 'pdf_url', 'slip_url', 'downloadurl', 'pdfurl', 'slipurl', 'document_url', 'documenturl']);
+  while (responseQueue.length) {
+    const current = responseQueue.shift()!;
+    if (current.depth > 8 || !current.value || typeof current.value !== 'object') continue;
+    if (visitedResponseNodes.has(current.value as object)) continue;
+    visitedResponseNodes.add(current.value as object);
+    if (Array.isArray(current.value)) {
+      for (const child of current.value) responseQueue.push({ value: child, depth: current.depth + 1 });
+      continue;
+    }
+    const node = current.value as Record<string, unknown>;
+    for (const [rawKey, value] of Object.entries(node)) {
+      const key = rawKey.toLowerCase().replace(/[\\s-]/g, '_');
+      const compactKey = key.replace(/_/g, '');
+      if (!pdfCandidate && typeof value === 'string' && (pdfKeys.has(key) || pdfKeys.has(compactKey))) {
+        const candidate = value.trim().replace(/^data:application\\/pdf;base64,/i, '').replace(/\\s+/g, '');
+        // Permit the base64 representation of a PDF up to the existing 14 MB
+        // decoded-payload limit. Actual PDF signature/size validation happens
+        // again before serving the document to the customer.
+        if (candidate.length > 32 && candidate.length <= 19_000_000 && /^[A-Za-z0-9+/]*={0,2}$/.test(candidate)) {
+          pdfCandidate = candidate;
+        }
+      }
+      if (!urlCandidate && typeof value === 'string' && (urlKeys.has(key) || urlKeys.has(compactKey))) {
+        if (value.trim().startsWith('https://') && value.trim().length <= 1000) urlCandidate = value.trim();
+      }
+      if (value && typeof value === 'object') responseQueue.push({ value, depth: current.depth + 1 });
+    }
+    if (pdfCandidate && urlCandidate) break;
   }
-
-  const urlCandidate =
-    data['download_url'] ||
-    data['pdf_url'] ||
-    data['slip_url'] ||
-    resultObj['download_url'] ||
-    resultObj['pdf_url'] ||
-    resultObj['slip_url'] ||
-    nestedResultData['download_url'] ||
-    nestedResultData['pdf_url'] ||
-    nestedResultData['slip_url'] ||
-    root['download_url'] ||
-    root['pdf_url'] ||
-    root['slip_url'];
-  if (typeof urlCandidate === 'string' && urlCandidate.trim().startsWith('https://')) {
-    extracted['slipUrl'] = urlCandidate.trim().slice(0, 1000);
-  }
+  if (pdfCandidate) extracted['pdfBase64'] = pdfCandidate;
+  if (urlCandidate) extracted['slipUrl'] = urlCandidate;
 
   const photoCandidate =
     userData['photo'] ||
