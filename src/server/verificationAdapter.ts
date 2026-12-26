@@ -905,16 +905,15 @@ export async function fetchAllowlistedPdfFromUrl(rawUrl: string): Promise<Buffer
     const ct = (res.headers.get('content-type') || '').toLowerCase();
     if (ct.includes('application/json')) {
       const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      // Provider JSON responses may wrap the PDF URL/base64 at several levels.
       let dataNode: unknown = json;
-    // Providers commonly wrap responses as {data:{...}}, {result:{...}},
-    // or {data:{result:{...}}}. Unwrap a few known envelope layers safely.
-    for (let depth = 0; depth < 4 && dataNode && typeof dataNode === 'object' && !Array.isArray(dataNode); depth++) {
-      const node = dataNode as Record<string, unknown>;
-      const nested = node['data'] ?? node['result'] ?? node['response'];
-      if (!nested || typeof nested !== 'object' || Array.isArray(nested)) break;
-      dataNode = nested;
-    }
-    const dataObj = (dataNode && typeof dataNode === 'object' && !Array.isArray(dataNode) ? dataNode : json) as Record<string, unknown>;
+      for (let depth = 0; depth < 4 && dataNode && typeof dataNode === 'object' && !Array.isArray(dataNode); depth++) {
+        const node = dataNode as Record<string, unknown>;
+        const nested = node['data'] ?? node['result'] ?? node['response'];
+        if (!nested || typeof nested !== 'object' || Array.isArray(nested)) break;
+        dataNode = nested;
+      }
+      const dataObj = (dataNode && typeof dataNode === 'object' && !Array.isArray(dataNode) ? dataNode : json) as Record<string, unknown>;
       const b64 =
         dataObj['pdf_base64'] ||
         dataObj['slip_base64'] ||
