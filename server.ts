@@ -12,6 +12,7 @@ import developerApiRoutes, { customerApiKeyRoutes } from './src/server/routes/de
 import megadata4uRoutes from './src/server/routes/megadata4uRoutes.ts';
 import optimizerRoutes from './src/server/routes/optimizerRoutes.ts';
 import vtuCustomerRoutes from './src/server/routes/vtuCustomerRoutes.ts';
+import { DEFAULT_SITE_THEME, loadSiteTheme } from './src/server/siteTheme.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env['PORT'] || 3000);
@@ -70,10 +71,21 @@ async function startServer() {
   app.disable('x-powered-by');
 
   // Security headers compatible with iframe preview and Capacitor WebView
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    if (req.path.startsWith('/api/')) {
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+    }
+    if (isProduction) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      res.setHeader('Content-Security-Policy', "base-uri 'self'; object-src 'none'; frame-ancestors 'self'");
+    } else {
+      res.setHeader('Content-Security-Policy', "base-uri 'self'; object-src 'none'");
+    }
     next();
   });
 
@@ -126,9 +138,20 @@ async function startServer() {
     });
   });
 
+  // Public website theme (safe defaults if DB is still initializing)
+  app.get('/api/theme', async (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    if (!databaseReady) {
+      res.json({ ok: true, theme: DEFAULT_SITE_THEME });
+      return;
+    }
+    const theme = await loadSiteTheme();
+    res.json({ ok: true, theme });
+  });
+
   // Keep API requests safe until both existing database migrations finish.
   app.use('/api', (req, res, next) => {
-    if (req.path === '/health') return next();
+    if (req.path === '/health' || req.path === '/theme') return next();
     if (!databaseReady) {
       return res.status(503).json({
         error: 'Service is initializing. Please retry shortly.',

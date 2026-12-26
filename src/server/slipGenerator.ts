@@ -306,6 +306,34 @@ export async function generateVerificationPdf(input: SlipGenerationInput): Promi
     cursorY -= 54;
   }
 
+  // Honest notice banner when generating a summary slip for a live record whose upstream PDF file was unavailable
+  if (mode === 'slip' && !input.isMockResult && input.environment !== 'mock' && input.status === 'succeeded') {
+    page.drawRectangle({
+      x: margin,
+      y: cursorY - 38,
+      width: contentWidth,
+      height: 38,
+      color: FOREST_LIGHT,
+      borderColor: BORDER,
+      borderWidth: 1,
+    });
+    page.drawText('SMARTVARFY VERIFIED SUMMARY SLIP (GENERATED FROM SAVED PROVIDER DATA)', {
+      x: margin + 12,
+      y: cursorY - 15,
+      size: 8.2,
+      font: fontBold,
+      color: FOREST_DARK,
+    });
+    page.drawText('Original upstream Hubbu PDF file was unavailable at download time; verified details below are from this record.', {
+      x: margin + 12,
+      y: cursorY - 29,
+      size: 7.6,
+      font: fontRegular,
+      color: TEXT_MUTED,
+    });
+    cursorY -= 54;
+  }
+
   // Extract common identity fields
   const fullName = buildDisplayName(data);
   const dob = pickField(data, ['dateOfBirth', 'date_of_birth', 'birthdate']);
@@ -318,7 +346,8 @@ export async function generateVerificationPdf(input: SlipGenerationInput): Promi
   const enrollmentBank = pickField(data, ['enrollmentBank', 'enrollment_bank']);
   const rcNumber = pickField(data, ['rcNumber', 'rc_number']);
   const vnin = pickField(data, ['vnin', 'virtualNin']);
-  const rawPhoto = typeof data['photoBase64'] === 'string' ? data['photoBase64'] : '';
+  const rawPhotoCandidate = data['photoBase64'] || data['photo'] || data['image'];
+  const rawPhoto = typeof rawPhotoCandidate === 'string' ? rawPhotoCandidate : '';
   const photoImage = rawPhoto ? await tryEmbedPhoto(pdfDoc, rawPhoto) : null;
 
   // Slip Card Layout for Premium / Standard / VNIN / Regular
@@ -550,7 +579,27 @@ export async function generateVerificationPdf(input: SlipGenerationInput): Promi
   }
 
   // Full Authorized Result Key-Value Summary Table
-  const skipKeys = new Set(['pdfBase64', 'slipBase64', 'pdf', 'slip', 'photoBase64', 'slipUrl', 'pdfUrl']);
+  const skipKeys = new Set([
+    'pdfBase64',
+    'slipBase64',
+    'pdf_base64',
+    'slip_base64',
+    'pdf_data',
+    'slip_data',
+    'pdf',
+    'slip',
+    'photoBase64',
+    'photo',
+    'image',
+    'slipUrl',
+    'pdfUrl',
+    'download_url',
+    'pdf_url',
+    'slip_url',
+    'downloadUrl',
+    'file_url',
+    'fileUrl',
+  ]);
   const extraEntries = Object.entries(data).filter(([k, v]) => !skipKeys.has(k) && v !== null && v !== undefined && String(v).trim() !== '');
 
   if (extraEntries.length > 0 && cursorY > 140) {
@@ -671,7 +720,13 @@ export function decodeBase64Pdf(raw: unknown): Buffer | null {
   try {
     const trimmed = raw.trim();
     const match = trimmed.match(/^data:application\/pdf;base64,([\s\S]+)$/i);
-    const b64 = (match ? match[1] : trimmed).replace(/\s+/g, '');
+    let b64 = (match ? match[1] : trimmed)
+      .replace(/\s+/g, '')
+      .replace(/-/g, '+')
+      .replace(/_/g, '/');
+    const rem = b64.length % 4;
+    if (rem === 2) b64 += '==';
+    else if (rem === 3) b64 += '=';
     if (b64.length < 24 || b64.length > 14_000_000) return null; // ~10MB cap
     const buf = Buffer.from(b64, 'base64');
     if (buf.length < 16) return null;

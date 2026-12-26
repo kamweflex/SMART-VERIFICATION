@@ -139,13 +139,17 @@ export async function apiRequest<T = unknown>(
           }
 
           finishActivity(false);
-          // Preserve a meaningful backend error. The backend uses 502 for confirmed VTU
-          // provider failures after it has safely recorded the refund; replacing that detail
-          // with "High traffic" incorrectly hides the actual reason from the customer.
+          // Preserve a meaningful backend error. Never tell VTU buyers "High traffic, try again"
+          // on an ambiguous proxy/server error because the order may already have reached the provider.
           const message =
             isConfigError && serverError
               ? serverError
-              : serverError || (isRetryableStatus(res.status) ? HIGH_TRAFFIC_MESSAGE : `Request failed (${res.status})`);
+              : serverError ||
+                (isVtuPurchase && isRetryableStatus(res.status) && res.status !== 429
+                  ? 'Order confirmation was delayed. Please check Virtual Purchases history before retrying so you do not place a duplicate order.'
+                  : isRetryableStatus(res.status)
+                    ? HIGH_TRAFFIC_MESSAGE
+                    : `Request failed (${res.status})`);
           throw new ApiError(message, res.status, data as Record<string, unknown>);
         }
 

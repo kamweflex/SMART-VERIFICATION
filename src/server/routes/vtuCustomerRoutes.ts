@@ -31,8 +31,18 @@ const router = Router();
 
 const vtuPurchaseLimiter = createRateLimiter({
   windowMs: 60 * 1000,
-  maxRequests: 15,
-  message: 'Too many VTU requests. Please wait a minute and try again.',
+  maxRequests: 30,
+  message: 'Too many purchase attempts right now. Please wait a minute and try again.',
+});
+
+const vtuPinLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  maxRequests: 10,
+  keyFn: (req) => {
+    const authUser = (req as AuthRequest).authUser;
+    return authUser ? `pin:user:${authUser.id}` : `pin:ip:${req.ip || 'unknown'}`;
+  },
+  message: 'Too many incorrect Transaction PIN attempts. Please wait 5 minutes before trying again.',
 });
 
 const purchaseSchema = z.discriminatedUnion('serviceType', [
@@ -80,30 +90,31 @@ const purchaseSchema = z.discriminatedUnion('serviceType', [
 
 // Customer-safe live catalog (never leaks admin Megadata4u balance, email, phone, or token)
 router.get('/catalog', requireAuth, async (req: AuthRequest, res) => {
-  const cfg = readMegadata4uConfig();
-  if (!cfg.configured || !cfg.validBaseUrl) {
-    res.status(503).json({
-      ok: false,
-      configured: false,
-      error: 'VTU services are temporarily unavailable.',
-    });
-    return;
-  }
+  try {
+    const cfg = readMegadata4uConfig();
+    if (!cfg.configured || !cfg.validBaseUrl) {
+      res.status(503).json({
+        ok: false,
+        configured: false,
+        error: 'VTU services are temporarily unavailable.',
+      });
+      return;
+    }
 
-  const userId = req.authUser!.id;
-  const [[userRow], catResult, pricing] = await Promise.all([
-    db.select({ transactionPinHash: users.transactionPinHash }).from(users).where(eq(users.id, userId)).limit(1),
-    fetchMegadata4uCatalog(req.query['refresh'] === '1'),
-    loadVirtualPricing(),
-  ]);
+    const userId = req.authUser!.id;
+    const [[userRow], catResult, pricing] = await Promise.all([
+      db.select({ transactionPinHash: users.transactionPinHash }).from(users).where(eq(users.id, userId)).limit(1),
+      fetchMegadata4uCatalog(req.query['refresh'] === '1'),
+      loadVirtualPricing(),
+    ]);
 
-  if (!catResult.ok || !catResult.catalog) {
-    res.status(502).json({
-      ok: false,
-      error: 'Service is temporarily busy. Please try again in a few minutes.',
-    });
-    return;
-  }
+    if (!catResult.ok || !catResult.catalog) {
+      res.status(502).json({
+        ok: false,
+        error: 'Service is temporarily busy. Please try again in a few minutes.',
+      });
+      return;
+    }
 
   // Apply admin selling prices without exposing raw provider cost or markup configuration.
   const applyDataSellingPrice = (network: 'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE', plans: typeof catResult.catalog.dataPlans.MTN) =>
@@ -167,11 +178,15 @@ router.get('/catalog', requireAuth, async (req: AuthRequest, res) => {
     cablePlans,
     examPrices: {},
     airtimePercentages: catResult.catalog.airtimePercentages,
-    pricingRules: {
-      airtimePercent: pricing.airtimePercent,
-      electricityFeeKobo: pricing.electricityFeeKobo,
-    },
-  });
+      pricingRules: {
+        airtimePercent: pricing.airtimePercent,
+        electricityFeeKobo: pricing.electricityFeeKobo,
+      },
+    });
+  } catch (err) {
+    console.error('[VTU] catalog error:', err instanceof Error ? err.message : 'unknown');
+    res.status(503).json({ ok: false, error: 'Unable to load Virtual Purchases catalog right now. Please try again.' });
+  }
 });
 
 router.get('/validate-iuc', requireAuth, async (req, res) => {
@@ -188,27 +203,32 @@ router.get('/validate-iuc', requireAuth, async (req, res) => {
     return;
   }
 
-  const result = await callMegadata4u('/api/validateiuc/', {
-    query: {
-      smart_card_number: parsed.data.smartCardNumber,
-      cablename: parsed.data.cablename,
-    },
-    timeoutMs: 15000,
-  });
+  try {
+    const result = await callMegadata4u('/api/validateiuc/', {
+      query: {
+        smart_card_number: parsed.data.smartCardNumber,
+        cablename: parsed.data.cablename,
+      },
+      timeoutMs: 15000,
+    });
 
-  if (!result.ok || !result.data) {
-    res.status(502).json({ ok: false, error: 'Service is temporarily busy. Please try again in a few seconds.' });
-    return;
+    if (!result.ok || !result.data) {
+      res.status(502).json({ ok: false, error: 'Service is temporarily busy. Please try again in a few seconds.' });
+      return;
+    }
+
+    const invalid = Boolean(result.data['invalid']);
+    const customerName = typeof result.data['name'] === 'string' ? result.data['name'].trim() : '';
+    res.json({
+      ok: !invalid && Boolean(customerName),
+      valid: !invalid && Boolean(customerName),
+      customerName: customerName || null,
+      error: invalid ? 'Invalid smart card / IUC number for the selected provider.' : null,
+    });
+  } catch (err) {
+    console.error('[VTU] validate-iuc error:', err instanceof Error ? err.message : 'unknown');
+    res.status(503).json({ ok: false, error: 'Unable to validate smart card right now. Please try again.' });
   }
-
-  const invalid = Boolean(result.data['invalid']);
-  const customerName = typeof result.data['name'] === 'string' ? result.data['name'].trim() : '';
-  res.json({
-    ok: !invalid && Boolean(customerName),
-    valid: !invalid && Boolean(customerName),
-    customerName: customerName || null,
-    error: invalid ? 'Invalid smart card / IUC number for the selected provider.' : null,
-  });
 });
 
 router.get('/validate-meter', requireAuth, async (req, res) => {
@@ -233,63 +253,75 @@ router.get('/validate-meter', requireAuth, async (req, res) => {
     return;
   }
 
-  const result = await callMegadata4u('/api/validatemeter/', {
-    query: {
-      meternumber: parsed.data.meterNumber,
-      disconame: disco.name,
-      mtype: parsed.data.meterType,
-    },
-    timeoutMs: 15000,
-  });
+  try {
+    const result = await callMegadata4u('/api/validatemeter/', {
+      query: {
+        meternumber: parsed.data.meterNumber,
+        disconame: disco.name,
+        mtype: parsed.data.meterType,
+      },
+      timeoutMs: 15000,
+    });
 
-  if (!result.ok || !result.data) {
-    res.status(502).json({ ok: false, error: 'Service is temporarily busy. Please try again in a few seconds.' });
-    return;
+    if (!result.ok || !result.data) {
+      res.status(502).json({ ok: false, error: 'Service is temporarily busy. Please try again in a few seconds.' });
+      return;
+    }
+
+    const invalid = Boolean(result.data['invalid']);
+    const customerName = typeof result.data['name'] === 'string' ? result.data['name'].trim() : '';
+    const address = typeof result.data['address'] === 'string' ? result.data['address'].trim() : '';
+    res.json({
+      ok: !invalid && Boolean(customerName),
+      valid: !invalid && Boolean(customerName),
+      customerName: customerName || null,
+      address: address || null,
+      error: invalid ? 'Invalid meter number for the selected DisCo.' : null,
+    });
+  } catch (err) {
+    console.error('[VTU] validate-meter error:', err instanceof Error ? err.message : 'unknown');
+    res.status(503).json({ ok: false, error: 'Unable to validate meter number right now. Please try again.' });
   }
-
-  const invalid = Boolean(result.data['invalid']);
-  const customerName = typeof result.data['name'] === 'string' ? result.data['name'].trim() : '';
-  const address = typeof result.data['address'] === 'string' ? result.data['address'].trim() : '';
-  res.json({
-    ok: !invalid && Boolean(customerName),
-    valid: !invalid && Boolean(customerName),
-    customerName: customerName || null,
-    address: address || null,
-    error: invalid ? 'Invalid meter number for the selected DisCo.' : null,
-  });
 });
 
 router.get('/history', requireAuth, async (req: AuthRequest, res) => {
-  const userId = req.authUser!.id;
-  const rows = await db
-    .select({
-      id: walletTransactions.id,
-      reference: walletTransactions.reference,
-      type: walletTransactions.type,
-      category: walletTransactions.category,
-      amountKobo: walletTransactions.amountKobo,
-      status: walletTransactions.status,
-      description: walletTransactions.description,
-      metadataJson: walletTransactions.metadataJson,
-      createdAt: walletTransactions.createdAt,
-    })
-    .from(walletTransactions)
-    .where(and(eq(walletTransactions.userId, userId), sql`${walletTransactions.category} IN ('vtu_purchase', 'vtu_refund')`))
-    .orderBy(desc(walletTransactions.createdAt))
-    .limit(40);
+  try {
+    const userId = req.authUser!.id;
+    const rows = await db
+      .select({
+        id: walletTransactions.id,
+        reference: walletTransactions.reference,
+        type: walletTransactions.type,
+        category: walletTransactions.category,
+        amountKobo: walletTransactions.amountKobo,
+        status: walletTransactions.status,
+        description: walletTransactions.description,
+        metadataJson: walletTransactions.metadataJson,
+        createdAt: walletTransactions.createdAt,
+      })
+      .from(walletTransactions)
+      .where(and(eq(walletTransactions.userId, userId), sql`${walletTransactions.category} IN ('vtu_purchase', 'vtu_refund')`))
+      .orderBy(desc(walletTransactions.createdAt))
+      .limit(40);
 
-  res.json({ ok: true, orders: rows });
+    res.json({ ok: true, orders: rows });
+  } catch (err) {
+    console.error('[VTU] history error:', err instanceof Error ? err.message : 'unknown');
+    res.status(503).json({ ok: false, error: 'Unable to load Virtual Purchases history right now.' });
+  }
 });
 
-router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthRequest, res) => {
-  const parsed = purchaseSchema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid VTU request.' });
-    return;
-  }
+router.post('/purchase', requireAuth, vtuPurchaseLimiter, vtuPinLimiter, async (req: AuthRequest, res) => {
+  let reservedOrderReference: string | null = null;
+  try {
+    const parsed = purchaseSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid VTU request.' });
+      return;
+    }
 
-  const userId = req.authUser!.id;
-  const input = parsed.data;
+    const userId = req.authUser!.id;
+    const input = parsed.data;
 
   // Do not expose or charge for result-checker PIN orders until the provider confirms
   // the official endpoint contract. This is deliberately blocked before wallet reservation.
@@ -548,6 +580,8 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
     return;
   }
 
+  reservedOrderReference = orderReference;
+
   // Step 2: Single non-retried live call to Megadata4u.
   const outcome = await submitMegadata4uPurchase(endpointPath, providerPayload);
 
@@ -690,16 +724,34 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
     });
   }
 
-  res.status(202).json({
-    ok: true,
-    status: 'pending',
-    reference: orderReference,
-    providerReference: outcome.providerReference,
-    amountKobo: chargeKobo,
-    balanceKobo: reservation.balanceAfter,
-    description,
-    message: outcome.customerMessage,
-  });
+    res.status(202).json({
+      ok: true,
+      status: 'pending',
+      reference: orderReference,
+      providerReference: outcome.providerReference,
+      amountKobo: chargeKobo,
+      balanceKobo: reservation.balanceAfter,
+      description,
+      message: outcome.customerMessage,
+    });
+  } catch (err) {
+    console.error('[VTU] purchase error:', err instanceof Error ? err.message : 'unknown');
+    if (reservedOrderReference) {
+      res.status(202).json({
+        ok: true,
+        status: 'pending',
+        reference: reservedOrderReference,
+        message: 'Your order was received and is being confirmed. Please check Virtual Purchases history before trying again.',
+      });
+      return;
+    }
+    res.status(503).json({
+      ok: false,
+      error: 'Unable to process your Virtual Purchase right now. Your wallet was not charged. Please try again in a moment.',
+      code: 'VTU_SERVICE_ERROR',
+      charged: false,
+    });
+  }
 });
 
 export default router;

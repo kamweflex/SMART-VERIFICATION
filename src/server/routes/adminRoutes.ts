@@ -30,6 +30,12 @@ import {
   runProviderHealthCheck,
   validateProviderBaseUrl,
 } from '../verificationAdapter.ts';
+import {
+  THEME_PRESETS,
+  loadSiteTheme,
+  saveSiteTheme,
+  siteThemeUpdateSchema,
+} from '../siteTheme.ts';
 
 const router = Router();
 
@@ -1753,6 +1759,44 @@ router.delete('/admins/:userId', requireAdmin('admins:manage'), async (req: Auth
   } catch (error) {
     console.error('Remove admin error:', error instanceof Error ? error.message : 'unknown');
     res.status(500).json({ error: 'Unable to remove administrator access.' });
+  }
+});
+
+// --- Website Theme & Brand Colors ---
+router.get('/theme', requireAdmin('api_config:manage'), async (_req, res) => {
+  try {
+    const theme = await loadSiteTheme();
+    res.json({ ok: true, theme, presets: THEME_PRESETS });
+  } catch (error) {
+    console.error('Get site theme error:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Unable to load website theme.' });
+  }
+});
+
+router.put('/theme', requireAdmin('api_config:manage'), async (req: AuthRequest, res) => {
+  const parsed = siteThemeUpdateSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid theme color values.' });
+    return;
+  }
+
+  try {
+    const theme = await saveSiteTheme(parsed.data, req.authUser?.admin?.adminId ?? null);
+
+    await writeAuditLog({
+      actorUserId: req.authUser!.id,
+      actorRole: req.authUser!.admin?.roleName || 'admin',
+      action: 'site_theme.updated',
+      resourceType: 'site_theme',
+      resourceId: 'global',
+      details: { presetId: theme.presetId, primary: theme.primary, primaryDark: theme.primaryDark },
+      req,
+    });
+
+    res.json({ ok: true, theme });
+  } catch (error) {
+    console.error('Save site theme error:', error instanceof Error ? error.message : 'unknown');
+    res.status(500).json({ error: 'Unable to save website theme.' });
   }
 });
 

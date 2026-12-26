@@ -9,6 +9,7 @@ import {
   KeyRound,
   LogOut,
   Menu,
+  Palette,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -32,6 +33,7 @@ import { Megadata4uAdminPanel } from '../components/Megadata4uAdminPanel.tsx';
 import { NotificationBellMenu, type BackendNotificationRow } from '../components/NotificationBellMenu.tsx';
 import { SiteOptimizerPanel } from '../components/SiteOptimizerPanel.tsx';
 import { AdminTeamPanel } from '../components/AdminTeamPanel.tsx';
+import { AdminThemePanel } from '../components/AdminThemePanel.tsx';
 import { apiRequest, downloadAuthenticatedFile, formatDateTime, formatNaira } from '../lib/api.ts';
 import { showToast } from '../lib/buttonActivity.ts';
 import type {
@@ -63,7 +65,7 @@ const MAPPABLE_OPERATIONS: Array<{ key: string; label: string; hint: string }> =
   { key: 'slips.download', label: 'Slips Download (GET)', hint: 'e.g. /slips/download' },
 ];
 
-type AdminTab = 'overview' | 'customers' | 'verifications' | 'pricing' | 'api' | 'finance' | 'logs' | 'megadata4u' | 'optimizer' | 'admins';
+type AdminTab = 'overview' | 'customers' | 'verifications' | 'pricing' | 'api' | 'finance' | 'logs' | 'megadata4u' | 'optimizer' | 'theme' | 'admins';
 
 interface AdminConsoleProps {
   user: UserProfile;
@@ -600,6 +602,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
     { id: 'api', label: 'API Management', permission: 'api_config:manage', icon: <KeyRound className="w-4 h-4" /> },
     { id: 'megadata4u', label: 'Virtual Purchases', permission: 'api_config:manage', icon: <Activity className="w-4 h-4" /> },
     { id: 'optimizer', label: 'Site Optimizer', permission: 'api_config:manage', icon: <Gauge className="w-4 h-4" /> },
+    { id: 'theme', label: 'Theme & Brand', permission: 'api_config:manage', icon: <Palette className="w-4 h-4" /> },
     { id: 'finance', label: 'Finance & Reports', permission: 'finance:manage', icon: <Wallet className="w-4 h-4" /> },
     { id: 'logs', label: 'Audit & API Logs', permission: 'audit:read', icon: <Activity className="w-4 h-4" /> },
     { id: 'admins', label: 'Admins & Roles', permission: 'admins:manage', icon: <UserCog className="w-4 h-4" /> },
@@ -710,6 +713,7 @@ export const AdminConsole: React.FC<AdminConsoleProps> = ({
 
           {tab === 'megadata4u' && hasPermission('api_config:manage') && <Megadata4uAdminPanel />}
           {tab === 'optimizer' && hasPermission('api_config:manage') && <SiteOptimizerPanel />}
+          {tab === 'theme' && hasPermission('api_config:manage') && <AdminThemePanel />}
           {tab === 'admins' && hasPermission('admins:manage') && (
             <AdminTeamPanel
               currentUserId={user.id}

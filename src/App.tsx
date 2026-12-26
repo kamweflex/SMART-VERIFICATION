@@ -6,6 +6,7 @@ import { ToastHost } from './components/ToastHost.tsx';
 import { WhatsAppButton } from './components/WhatsAppButton.tsx';
 import { ApiError, apiRequest, setAuthToken } from './lib/api.ts';
 import { installButtonActivityListeners } from './lib/buttonActivity.ts';
+import { fetchAndApplySiteTheme } from './lib/theme.ts';
 import type { UserProfile, VerificationServiceItem } from './lib/types.ts';
 import type { AuthMode } from './pages/AuthPage.tsx';
 import { LandingPage } from './pages/LandingPage.tsx';
@@ -229,6 +230,7 @@ export default function App() {
         loadPublicServices(),
         loadBootstrapStatus(),
         refreshSession(false),
+        fetchAndApplySiteTheme(),
       ]);
       if (mounted) {
         if (sessionUser) {

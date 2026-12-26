@@ -1,8 +1,9 @@
 const DEFAULT_BASE_URL = 'https://megadata4u.com';
 const DEFAULT_ACCOUNT_ENDPOINT = '/api/user/';
-const READ_TIMEOUT_MS = 25000;
-const PURCHASE_TIMEOUT_MS = 35000;
+const READ_TIMEOUT_MS = 18000;
+const PURCHASE_TIMEOUT_MS = 24000;
 const CATALOG_CACHE_TTL_MS = 60_000;
+const CATALOG_STALE_FALLBACK_MS = 15 * 60_000;
 
 const ALLOWED_AUTH_SCHEMES = new Set(['Token', 'Bearer']);
 const ALLOWED_ENVIRONMENTS = new Set(['sandbox', 'live']);
@@ -398,7 +399,16 @@ export async function fetchMegadata4uCatalog(forceRefresh = false): Promise<{
   ]);
 
   if (!userRes.ok && !netRes.ok) {
-    return { ok: false, error: userRes.error || netRes.error || 'Unable to fetch live Virtual Purchases catalogue.' };
+    // Serve last-known-good cached catalog on brief upstream glitches so browsing never breaks.
+    // Purchases still validate live pricing/status and are never silently skipped.
+    const staleUserOk = userCache && now - userCache.fetchedAt < CATALOG_STALE_FALLBACK_MS;
+    const staleNetOk = networkCache && now - networkCache.fetchedAt < CATALOG_STALE_FALLBACK_MS;
+    if (!forceRefresh && (staleUserOk || staleNetOk)) {
+      userData = staleUserOk ? userCache!.data : null;
+      networkData = staleNetOk ? networkCache!.data : null;
+    } else {
+      return { ok: false, error: userRes.error || netRes.error || 'Unable to fetch live Virtual Purchases catalogue.' };
+    }
   }
 
   if (userRes.ok && userRes.data) {

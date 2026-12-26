@@ -13,12 +13,34 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+const API_SECURITY_HEADERS: Record<string, string> = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "permissions-policy": "camera=(), microphone=(), geolocation=()",
+};
+
+function withSecurityHeaders(response: Response, forceNoStore = false): Response {
+  const nextHeaders = new Headers(response.headers);
+  for (const [k, v] of Object.entries(API_SECURITY_HEADERS)) {
+    if (!nextHeaders.has(k)) nextHeaders.set(k, v);
+  }
+  if (forceNoStore) {
+    nextHeaders.set("cache-control", "no-store");
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: nextHeaders,
+  });
+}
+
 function jsonError(message: string, status: number, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify({ error: message }), {
     status,
     headers: {
       "content-type": "application/json; charset=utf-8",
       "cache-control": "no-store",
+      ...API_SECURITY_HEADERS,
       ...extraHeaders,
     },
   });
@@ -138,21 +160,48 @@ export default {
       const isHealth = incoming.pathname === "/api/health";
       const isWebhook = incoming.pathname.startsWith("/api/webhooks/");
       const isAuth = incoming.pathname.startsWith("/api/auth/");
-      const isPublicServices = incoming.pathname === "/api/services";
+      const isPublicServices = incoming.pathname === "/api/services" || incoming.pathname === "/api/theme";
+      const isPrivateApi =
+        incoming.pathname.startsWith("/api/customer") ||
+        incoming.pathname.startsWith("/api/admin") ||
+        incoming.pathname.startsWith("/api/auth");
       const method = request.method.toUpperCase();
       const isVtuPurchase = method === "POST" && incoming.pathname === "/api/customer/vtu/purchase";
-      // Never delay health probes, Paystack webhooks, login/session routes, service catalog reads, or VTU purchases.
-      // Per-isolate global queues are intentionally avoided: one customer's traffic must not
-      // hold unrelated users' NIN/VTU/API calls. Endpoint-specific backend limiters remain active.
-      // Never auto-retry VTU purchase POSTs to prevent duplicate upstream orders.
+      // Never delay health probes, Paystack webhooks, login/session routes, service/theme reads, or VTU purchases.
+      // Buffer body bytes so Cloudflare Worker subrequests never fail on consumed/chunked streams
+      // while preserving exact raw bytes for Paystack HMAC webhook signature checks.
       if (isHealth || isWebhook || isAuth || isPublicServices || isVtuPurchase) {
+        const directBody =
+          method === "GET" || method === "HEAD" ? undefined : await request.arrayBuffer();
         const directRequest = new Request(target.toString(), {
           method,
           headers,
-          body: method === "GET" || method === "HEAD" ? undefined : request.body,
+          body: directBody,
           redirect: "manual",
         });
-        return fetch(directRequest);
+        try {
+          const upstreamRes = await fetch(directRequest);
+          // Convert bare non-JSON proxy errors into structured JSON so the frontend shows an accurate message.
+          const ct = (upstreamRes.headers.get("content-type") || "").toLowerCase();
+          if (upstreamRes.status >= 500 && !ct.includes("application/json")) {
+            return jsonError(
+              isVtuPurchase
+                ? "The purchase service connection was interrupted. Please check Virtual Purchases history before retrying so you do not submit a duplicate order."
+                : "SmartVarfy API is temporarily unavailable. Please try again in a few seconds.",
+              upstreamRes.status,
+              { "x-sv-retries-exhausted": "1", "x-sv-proxy-error": "1" },
+            );
+          }
+          return withSecurityHeaders(upstreamRes, isPrivateApi);
+        } catch {
+          return jsonError(
+            isVtuPurchase
+              ? "Could not reach the purchase service. Please check Virtual Purchases history before retrying."
+              : "Could not connect to the SmartVarfy API. Please try again shortly.",
+            503,
+            { "x-sv-retries-exhausted": "1", "x-sv-proxy-error": "1" },
+          );
+        }
       }
 
       // Buffer body once so retries can safely replay the exact request (including idempotencyKey)
@@ -204,7 +253,8 @@ export default {
         }
       }
 
-      return executeUpstream();
+      const finalRes = await executeUpstream();
+      return withSecurityHeaders(finalRes, isPrivateApi);
     }
 
     return env.ASSETS.fetch(request);

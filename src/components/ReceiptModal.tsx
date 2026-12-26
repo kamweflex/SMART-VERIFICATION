@@ -80,6 +80,7 @@ const FIELD_LABELS: Record<string, string> = {
 
 export const ReceiptModal: React.FC<ReceiptModalProps> = ({ receipt, onClose }) => {
   const [downloading, setDownloading] = useState(false);
+  const [downloadingSummary, setDownloadingSummary] = useState(false);
   const [downloadMsg, setDownloadMsg] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -87,6 +88,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ receipt, onClose }) 
   const [previewPdfBytes, setPreviewPdfBytes] = useState<Uint8Array | null>(null);
   const [previewSource, setPreviewSource] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewDiagnostic, setPreviewDiagnostic] = useState<string | null>(null);
   const [previewFilename, setPreviewFilename] = useState<string>(`SmartVarfy-${receipt.reference}-slip.pdf`);
 
   const canDownloadSlip = receipt.status === 'succeeded' && !receipt.slipExpired;
@@ -96,6 +98,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ receipt, onClose }) 
     if (!canDownloadSlip) return;
     setPreviewLoading(true);
     setPreviewError(null);
+    setPreviewDiagnostic(null);
     setPreviewSource(null);
 
     try {
@@ -147,12 +150,47 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ receipt, onClose }) 
 
       if (!res.ok) {
         let msg = `Could not load slip preview (${res.status}).`;
+        let diagLine: string | null = null;
         const ct = res.headers.get('content-type') || '';
         if (ct.includes('application/json')) {
-          const json = (await res.json().catch(() => ({}))) as { error?: string };
+          const json = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            diagnostic?: {
+              correlationId?: string;
+              hasStoredUrl?: boolean;
+              hasTxId?: boolean;
+              urlStage?: string | null;
+              urlStatus?: number | null;
+              urlMessage?: string | null;
+              liveStage?: string | null;
+              liveStatus?: number | null;
+              liveMessage?: string | null;
+              slipMapping?: string;
+              providerBaseHost?: string;
+              decryptionUnavailable?: boolean;
+            };
+          };
           if (json.error) msg = json.error;
+          if (json.diagnostic) {
+            const d = json.diagnostic;
+            const parts: string[] = [];
+            if (d.correlationId) parts.push(`Ref ${d.correlationId}`);
+            if (d.providerBaseHost) parts.push(`Host ${d.providerBaseHost}`);
+            if (d.slipMapping) parts.push(`Map ${d.slipMapping}`);
+            parts.push(`url:${d.hasStoredUrl ? 'yes' : 'no'}`);
+            parts.push(`tx:${d.hasTxId ? 'yes' : 'no'}`);
+            if (d.decryptionUnavailable) parts.push('decrypt:fail');
+            if (d.urlStage) {
+              parts.push(`urlResult:${d.urlStage}${d.urlStatus ? `(${d.urlStatus})` : ''}${d.urlMessage ? ` "${d.urlMessage}"` : ''}`);
+            }
+            if (d.liveStage) {
+              parts.push(`liveResult:${d.liveStage}${d.liveStatus ? `(${d.liveStatus})` : ''}${d.liveMessage ? ` "${d.liveMessage}"` : ''}`);
+            }
+            diagLine = parts.join(' · ');
+          }
         }
         setPreviewError(msg);
+        setPreviewDiagnostic(diagLine);
         return;
       }
 
@@ -246,6 +284,28 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ receipt, onClose }) 
       }
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const handleDownloadGeneratedSlip = async () => {
+    setDownloadMsg(null);
+    setDownloadingSummary(true);
+    try {
+      const result = await downloadAuthenticatedFile(
+        `/api/customer/verifications/${encodeURIComponent(receipt.reference)}/slip?source=generated`,
+        `SmartVarfy-${receipt.reference}-summary-slip.pdf`,
+      );
+      setDownloadMsg({
+        kind: 'success',
+        text: `Downloaded SmartVarfy verification summary slip (${result.filename}).`,
+      });
+    } catch (err) {
+      setDownloadMsg({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Unable to generate summary slip PDF right now.',
+      });
+    } finally {
+      setDownloadingSummary(false);
     }
   };
 
@@ -440,21 +500,39 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ receipt, onClose }) 
               )}
 
               {!previewLoading && previewError && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950">
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 flex flex-col gap-3 text-xs text-amber-950">
                   <div className="flex items-start gap-2.5">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
-                    <div>
+                    <div className="min-w-0">
                       <p className="font-semibold">Official Verification Server Slip Not Available</p>
                       <p className="mt-0.5 text-amber-900">{previewError}</p>
+                      {previewDiagnostic && (
+                        <p className="mt-2 rounded-md bg-amber-100/80 border border-amber-300/70 px-2.5 py-1.5 font-mono text-[10px] leading-relaxed text-amber-950 break-words">
+                          Admin diagnostic: {previewDiagnostic}
+                        </p>
+                      )}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={loadOfficialSlipPreview}
-                    className="px-3.5 py-2 rounded-lg bg-[#0D5C2F] text-white font-semibold whitespace-nowrap self-start sm:self-auto"
-                  >
-                    Retry Slip
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 sm:pl-6">
+                    <button
+                      type="button"
+                      onClick={loadOfficialSlipPreview}
+                      className="px-3.5 py-2 rounded-lg bg-[#0D5C2F] text-white font-semibold whitespace-nowrap"
+                    >
+                      Retry Slip
+                    </button>
+                    {isLive && (
+                      <button
+                        type="button"
+                        disabled={downloadingSummary}
+                        onClick={handleDownloadGeneratedSlip}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-[#0D5C2F] text-[#083D1F] hover:bg-[#EEF6F1] disabled:opacity-60 font-semibold whitespace-nowrap"
+                      >
+                        {downloadingSummary ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+                        Download SmartVarfy Slip (PDF)
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
