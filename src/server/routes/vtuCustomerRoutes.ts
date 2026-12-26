@@ -106,38 +106,37 @@ router.get('/catalog', requireAuth, async (req: AuthRequest, res) => {
   }
 
   // Apply admin selling prices without exposing raw provider cost or markup configuration.
+  const applyDataSellingPrice = (network: 'MTN' | 'AIRTEL' | 'GLO' | '9MOBILE', plans: typeof catResult.catalog.dataPlans.MTN) =>
+    plans.map((p) => {
+      const sellingKobo = computeDataSellingPriceKobo(pricing, network, p.id, p.priceKobo).priceKobo;
+      return {
+        ...p,
+        priceKobo: sellingKobo,
+        priceNaira: Math.round(sellingKobo) / 100,
+      };
+    });
+
   const dataPlans = {
-    MTN: catResult.catalog.dataPlans.MTN.map((p) => ({
-      ...p,
-      priceKobo: computeDataSellingPriceKobo(pricing, 'MTN', p.id, p.priceKobo).priceKobo,
-    })),
-    AIRTEL: catResult.catalog.dataPlans.AIRTEL.map((p) => ({
-      ...p,
-      priceKobo: computeDataSellingPriceKobo(pricing, 'AIRTEL', p.id, p.priceKobo).priceKobo,
-    })),
-    GLO: catResult.catalog.dataPlans.GLO.map((p) => ({
-      ...p,
-      priceKobo: computeDataSellingPriceKobo(pricing, 'GLO', p.id, p.priceKobo).priceKobo,
-    })),
-    '9MOBILE': catResult.catalog.dataPlans['9MOBILE'].map((p) => ({
-      ...p,
-      priceKobo: computeDataSellingPriceKobo(pricing, '9MOBILE', p.id, p.priceKobo).priceKobo,
-    })),
+    MTN: applyDataSellingPrice('MTN', catResult.catalog.dataPlans.MTN),
+    AIRTEL: applyDataSellingPrice('AIRTEL', catResult.catalog.dataPlans.AIRTEL),
+    GLO: applyDataSellingPrice('GLO', catResult.catalog.dataPlans.GLO),
+    '9MOBILE': applyDataSellingPrice('9MOBILE', catResult.catalog.dataPlans['9MOBILE']),
   };
 
+  const applyCableSellingPrice = (provider: 'GOTV' | 'DSTV' | 'STARTIME', plans: typeof catResult.catalog.cablePlans.GOTV) =>
+    plans.map((p) => {
+      const sellingKobo = computeCableSellingPriceKobo(pricing, provider, p.id, p.priceKobo).priceKobo;
+      return {
+        ...p,
+        priceKobo: sellingKobo,
+        priceNaira: Math.round(sellingKobo) / 100,
+      };
+    });
+
   const cablePlans = {
-    GOTV: catResult.catalog.cablePlans.GOTV.map((p) => ({
-      ...p,
-      priceKobo: computeCableSellingPriceKobo(pricing, 'GOTV', p.id, p.priceKobo).priceKobo,
-    })),
-    DSTV: catResult.catalog.cablePlans.DSTV.map((p) => ({
-      ...p,
-      priceKobo: computeCableSellingPriceKobo(pricing, 'DSTV', p.id, p.priceKobo).priceKobo,
-    })),
-    STARTIMES: catResult.catalog.cablePlans.STARTIMES.map((p) => ({
-      ...p,
-      priceKobo: computeCableSellingPriceKobo(pricing, 'STARTIME', p.id, p.priceKobo).priceKobo,
-    })),
+    GOTV: applyCableSellingPrice('GOTV', catResult.catalog.cablePlans.GOTV),
+    DSTV: applyCableSellingPrice('DSTV', catResult.catalog.cablePlans.DSTV),
+    STARTIMES: applyCableSellingPrice('STARTIME', catResult.catalog.cablePlans.STARTIMES),
   };
 
   const examPrices: Record<string, { amount: number; priceKobo: number }> = {};
@@ -469,48 +468,83 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
   const orderReference = generateReference('WAL');
 
   // Step 1: Atomically lock wallet & reserve debit as pending.
-  const reservation = await db.transaction(async (tx) => {
-    const locked = await tx.execute(
-      sql`SELECT id, balance_kobo, total_spent_kobo FROM wallets WHERE user_id = ${userId} FOR UPDATE`,
-    );
-    const walletRow = locked.rows[0] as { id: number; balance_kobo: number; total_spent_kobo: number } | undefined;
-    if (!walletRow || walletRow.balance_kobo < chargeKobo) {
-      return { ok: false as const, balanceKobo: walletRow?.balance_kobo ?? 0 };
+  let reservation:
+    | { ok: false; balanceKobo: number }
+    | { ok: true; walletId: number; txId: number; balanceAfter: number };
+  try {
+    reservation = await db.transaction(async (tx) => {
+      const locked = await tx.execute(
+        sql`SELECT id, balance_kobo, total_spent_kobo FROM wallets WHERE user_id = ${userId} FOR UPDATE`,
+      );
+      const walletRow = locked.rows[0] as { id: number; balance_kobo: number; total_spent_kobo: number } | undefined;
+      if (!walletRow || walletRow.balance_kobo < chargeKobo) {
+        return { ok: false as const, balanceKobo: walletRow?.balance_kobo ?? 0 };
+      }
+
+      const before = walletRow.balance_kobo;
+      const after = before - chargeKobo;
+
+      await tx
+        .update(wallets)
+        .set({
+          balanceKobo: after,
+          totalSpentKobo: walletRow.total_spent_kobo + chargeKobo,
+          version: sql`${wallets.version} + 1`,
+          updatedAt: new Date(),
+        })
+        .where(eq(wallets.id, walletRow.id));
+
+      const [txRow] = await tx
+        .insert(walletTransactions)
+        .values({
+          walletId: walletRow.id,
+          userId,
+          reference: orderReference,
+          idempotencyKey: debitIdempotencyKey,
+          type: 'debit',
+          category: 'vtu_purchase',
+          amountKobo: chargeKobo,
+          balanceBeforeKobo: before,
+          balanceAfterKobo: after,
+          status: 'pending',
+          description,
+          metadataJson: metaDetails,
+        })
+        .returning({ id: walletTransactions.id });
+
+      return { ok: true as const, walletId: walletRow.id, txId: txRow.id, balanceAfter: after };
+    });
+  } catch (err) {
+    const pgCode = (err as { code?: string; cause?: { code?: string } } | null)?.code ||
+      (err as { cause?: { code?: string } } | null)?.cause?.code;
+    if (pgCode === '23505') {
+      const [dup] = await db
+        .select({
+          reference: walletTransactions.reference,
+          status: walletTransactions.status,
+          amountKobo: walletTransactions.amountKobo,
+          description: walletTransactions.description,
+          metadataJson: walletTransactions.metadataJson,
+        })
+        .from(walletTransactions)
+        .where(and(eq(walletTransactions.userId, userId), eq(walletTransactions.idempotencyKey, debitIdempotencyKey)))
+        .limit(1);
+      if (dup) {
+        res.json({
+          ok: dup.status === 'completed',
+          duplicate: true,
+          status: dup.status,
+          reference: dup.reference,
+          amountKobo: dup.amountKobo,
+          description: dup.description,
+          metadata: dup.metadataJson,
+          message: 'This request was already submitted.',
+        });
+        return;
+      }
     }
-
-    const before = walletRow.balance_kobo;
-    const after = before - chargeKobo;
-
-    await tx
-      .update(wallets)
-      .set({
-        balanceKobo: after,
-        totalSpentKobo: walletRow.total_spent_kobo + chargeKobo,
-        version: sql`${wallets.version} + 1`,
-        updatedAt: new Date(),
-      })
-      .where(eq(wallets.id, walletRow.id));
-
-    const [txRow] = await tx
-      .insert(walletTransactions)
-      .values({
-        walletId: walletRow.id,
-        userId,
-        reference: orderReference,
-        idempotencyKey: debitIdempotencyKey,
-        type: 'debit',
-        category: 'vtu_purchase',
-        amountKobo: chargeKobo,
-        balanceBeforeKobo: before,
-        balanceAfterKobo: after,
-        status: 'pending',
-        description,
-        metadataJson: metaDetails,
-      })
-      .returning({ id: walletTransactions.id });
-
-    return { ok: true as const, walletId: walletRow.id, txId: txRow.id, balanceAfter: after };
-  });
+    throw err;
+  }
 
   if (!reservation.ok) {
     res.status(402).json({
@@ -561,11 +595,31 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
   }
 
   if (outcome.state === 'failed') {
+    const refundIdempotencyKey = `vtu-refund:${userId}:${input.idempotencyKey}`;
     const refundBalance = await db.transaction(async (tx) => {
+      const lockedTx = await tx.execute(
+        sql`SELECT status FROM wallet_transactions WHERE id = ${reservation.txId} FOR UPDATE`,
+      );
+      const currentTxStatus = (lockedTx.rows[0] as { status?: string } | undefined)?.status;
+
       const locked = await tx.execute(
         sql`SELECT id, balance_kobo, total_spent_kobo FROM wallets WHERE id = ${reservation.walletId} FOR UPDATE`,
       );
       const walletRow = locked.rows[0] as { id: number; balance_kobo: number; total_spent_kobo: number };
+
+      if (currentTxStatus !== 'pending') {
+        return walletRow.balance_kobo;
+      }
+
+      const [existingRefund] = await tx
+        .select({ id: walletTransactions.id })
+        .from(walletTransactions)
+        .where(and(eq(walletTransactions.userId, userId), eq(walletTransactions.idempotencyKey, refundIdempotencyKey)))
+        .limit(1);
+      if (existingRefund) {
+        return walletRow.balance_kobo;
+      }
+
       const before = walletRow.balance_kobo;
       const after = before + chargeKobo;
 
@@ -588,7 +642,7 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
         walletId: walletRow.id,
         userId,
         reference: generateReference('REF'),
-        idempotencyKey: `vtu-refund:${userId}:${input.idempotencyKey}`,
+        idempotencyKey: refundIdempotencyKey,
         type: 'refund',
         category: 'vtu_refund',
         amountKobo: chargeKobo,

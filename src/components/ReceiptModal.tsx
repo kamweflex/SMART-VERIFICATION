@@ -13,7 +13,7 @@ import {
   FileText,
 } from 'lucide-react';
 import type { ReceiptData } from '../lib/types.ts';
-import { downloadAuthenticatedFile, formatDateTime, formatNaira, getAuthToken } from '../lib/api.ts';
+import { downloadAuthenticatedFile, formatDateTime, formatNaira, getAuthToken, resolveApiUrl } from '../lib/api.ts';
 import { BrandMark } from './BrandMark.tsx';
 import { StatusText } from './StatusText.tsx';
 import { PdfSlipCanvasViewer } from './PdfSlipCanvasViewer.tsx';
@@ -104,15 +104,46 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ receipt, onClose }) 
       const token = getAuthToken();
       if (token) headers.set('Authorization', `Bearer ${token}`);
 
-      const url =
+      const rawUrl =
         receipt.slipPreviewUrl ||
         `/api/customer/verifications/${encodeURIComponent(receipt.reference)}/slip?inline=1${isLive ? '&source=provider' : ''}`;
+      const url = resolveApiUrl(rawUrl);
 
-      const res = await fetch(url, {
-        method: 'GET',
-        headers,
-        credentials: 'include',
-      });
+      const retryDelays = [1000, 2000, 4000];
+      let res: Response | null = null;
+      for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+        try {
+          const candidate = await fetch(url, {
+            method: 'GET',
+            headers,
+            credentials: 'include',
+          });
+          const retryable =
+            candidate.status === 429 ||
+            candidate.status === 500 ||
+            candidate.status === 502 ||
+            candidate.status === 503 ||
+            candidate.status === 504;
+          const exhausted = candidate.headers.get('x-sv-retries-exhausted') === '1';
+          if (!candidate.ok && !exhausted && retryable && attempt < retryDelays.length) {
+            await new Promise((r) => setTimeout(r, retryDelays[attempt]));
+            continue;
+          }
+          res = candidate;
+          break;
+        } catch (err) {
+          if (attempt < retryDelays.length) {
+            await new Promise((r) => setTimeout(r, retryDelays[attempt]));
+            continue;
+          }
+          throw err;
+        }
+      }
+
+      if (!res) {
+        setPreviewError('Unable to load slip preview right now. Please tap Retry Slip.');
+        return;
+      }
 
       if (!res.ok) {
         let msg = `Could not load slip preview (${res.status}).`;
@@ -126,7 +157,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ receipt, onClose }) 
       }
 
       const ct = (res.headers.get('content-type') || '').toLowerCase();
-      if (!ct.includes('application/pdf')) {
+      if (!ct.includes('application/pdf') && !ct.includes('application/octet-stream')) {
         setPreviewError('Verification server did not return a PDF slip.');
         return;
       }

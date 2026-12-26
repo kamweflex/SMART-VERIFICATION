@@ -5,10 +5,12 @@ import {
   ArrowRight,
   Bell,
   Building2,
+  Check,
   CheckCircle2,
   ClipboardList,
   Clock,
   Code2,
+  Copy,
   CreditCard,
   Download,
   Eye,
@@ -343,6 +345,23 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [fundingLoading, setFundingLoading] = useState(false);
   const [pendingPaymentRef, setPendingPaymentRef] = useState<string | null>(null);
   const [paystackCheckoutUrl, setPaystackCheckoutUrl] = useState<string | null>(null);
+  const [dvaCopied, setDvaCopied] = useState(false);
+
+  const isAllowedPaystackUrl = (url: string | null | undefined): url is string => {
+    if (!url) return false;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:') return false;
+      const host = parsed.hostname.toLowerCase();
+      return (
+        host === 'checkout.paystack.com' ||
+        host.endsWith('.paystack.com') ||
+        host.endsWith('.paystack.co')
+      );
+    } catch {
+      return false;
+    }
+  };
 
   // Profile / Security / PIN state
   const [profileForm, setProfileForm] = useState({
@@ -773,18 +792,21 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
       } catch {
         // Ignore storage errors
       }
-      setPaystackCheckoutUrl(res.authorizationUrl || null);
-      setFeedback({ kind: 'success', text: res.message });
-      await loadWallet();
-      // Send the customer straight to the hosted Paystack checkout in the same tab.
-      if (res.authorizationUrl) {
-        window.location.assign(res.authorizationUrl);
+      const safeCheckoutUrl = isAllowedPaystackUrl(res.authorizationUrl) ? res.authorizationUrl : null;
+      setPaystackCheckoutUrl(safeCheckoutUrl);
+      if (safeCheckoutUrl) {
+        // Jump straight to Paystack checkout without flashing the reference code or waiting on extra fetches.
+        window.location.assign(safeCheckoutUrl);
+        return;
       }
+      setFeedback({ kind: 'success', text: res.message });
+      await Promise.all([loadWallet(), loadDashboard()]);
     } catch (err) {
       setFeedback({ kind: 'error', text: err instanceof Error ? err.message : 'Could not initialize Paystack funding.' });
-    } finally {
       setFundingLoading(false);
+      return;
     }
+    setFundingLoading(false);
   };
 
   const handleVerifyPaystack = useCallback(
@@ -912,14 +934,38 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
     }
   }, [tab, gatewayMode, payments.length, handleReconcilePendingPaystack]);
 
+  const handleCopyDvaAccount = async (accountNumber: string) => {
+    try {
+      await navigator.clipboard.writeText(accountNumber);
+      setDvaCopied(true);
+      window.setTimeout(() => setDvaCopied(false), 2000);
+    } catch {
+      setFeedback({ kind: 'error', text: 'Unable to copy account number. Please select and copy it manually.' });
+    }
+  };
+
   const handleRequestDedicatedAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!dvaConsent) {
-      setFeedback({ kind: 'error', text: 'Please confirm consent before sending your BVN-linked bank details to Paystack.' });
+      setFeedback({ kind: 'error', text: 'Please confirm consent before sending your BVN to Paystack.' });
       return;
     }
-    if (!/^\d{11}$/.test(dvaBvn) || !/^\d{10}$/.test(dvaLinkedAccount) || !/^\d{3,10}$/.test(dvaBankCode)) {
-      setFeedback({ kind: 'error', text: 'Enter a valid 11-digit BVN, 10-digit linked bank account number and bank code.' });
+    if (!/^\d{11}$/.test(dvaBvn)) {
+      setFeedback({ kind: 'error', text: 'Enter a valid 11-digit BVN (not NIN).' });
+      return;
+    }
+    const trimmedAcc = dvaLinkedAccount.trim();
+    const trimmedCode = dvaBankCode.trim();
+    if ((trimmedAcc && !trimmedCode) || (!trimmedAcc && trimmedCode)) {
+      setFeedback({ kind: 'error', text: 'Enter both linked bank account number and bank code, or leave both blank.' });
+      return;
+    }
+    if (trimmedAcc && !/^\d{10}$/.test(trimmedAcc)) {
+      setFeedback({ kind: 'error', text: 'Linked bank account number must be 10 digits.' });
+      return;
+    }
+    if (trimmedCode && !/^\d{3,10}$/.test(trimmedCode)) {
+      setFeedback({ kind: 'error', text: 'Bank code must be 3 to 10 digits.' });
       return;
     }
     setDvaLoading(true);
@@ -931,8 +977,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
           body: JSON.stringify({
             preferredBank: dvaBankSlug,
             bvn: dvaBvn,
-            accountNumber: dvaLinkedAccount,
-            bankCode: dvaBankCode,
+            ...(trimmedAcc && trimmedCode
+              ? { accountNumber: trimmedAcc, bankCode: trimmedCode }
+              : {}),
             consentAccepted: true,
           }),
         },
@@ -2873,52 +2920,82 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 </div>
                 {dedicatedAccount?.status === 'active' && dedicatedAccount.accountNumber ? (
                   <div className="rounded-xl bg-[#EEF6F1] border border-[#C6E0D0] p-4 space-y-2">
-                    <p className="text-xs font-semibold text-[#083D1F]">Your dedicated transfer account</p>
-                    <p className="text-xs text-slate-600">{dedicatedAccount.bankName || 'Bank'} · {dedicatedAccount.accountName || 'Account name'}</p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-[#083D1F]">Your dedicated transfer account</p>
+                        <p className="text-xs text-slate-600">{dedicatedAccount.bankName || 'Bank'} · {dedicatedAccount.accountName || 'Account name'}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyDvaAccount(dedicatedAccount.accountNumber!)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#0D5C2F] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0A4B26]"
+                      >
+                        {dvaCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        {dvaCopied ? 'Copied' : 'Copy Account'}
+                      </button>
+                    </div>
                     <p className="font-mono text-2xl font-bold tracking-wide text-[#083D1F]">{dedicatedAccount.accountNumber}</p>
-                    <p className="text-[11px] text-slate-600">Use this account number when making a bank transfer. Wallet credit is automatic after successful confirmation.</p>
+                    <p className="text-[11px] text-slate-600">Transfer to this account from any bank app anytime to fund your wallet automatically.</p>
                   </div>
                 ) : dedicatedAccount?.status === 'pending' ? (
-                  <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900">Your account assignment is pending Paystack confirmation. Refresh this wallet later; do not submit another request.</div>
+                  <div className="rounded-xl bg-amber-50 border border-amber-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900">
+                    <span>Your virtual account is pending Paystack confirmation. Please do not submit another request.</span>
+                    <button
+                      type="button"
+                      onClick={() => loadWallet()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 shrink-0"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" /> Refresh Status
+                    </button>
+                  </div>
                 ) : (
                   <>
                     {gatewayMode !== 'live_configured' ? (
                       <p className="rounded-xl bg-amber-50 border border-amber-200 p-4 text-xs text-amber-900">Dedicated accounts require an enabled live Paystack account. Sandbox mode cannot issue real bank account numbers.</p>
                     ) : (
                       <form onSubmit={handleRequestDedicatedAccount} className="space-y-3">
-                        <div>
-                          <label className="block text-xs font-semibold text-slate-700 mb-1.5">Receiving bank for your dedicated account</label>
-                          <select required value={dvaBankSlug} onChange={(e) => setDvaBankSlug(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm">
-                            <option value="">Select available bank</option>
-                            {dvaProviders.map((provider) => <option key={provider.slug} value={provider.slug}>{provider.name}</option>)}
-                          </select>
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">BVN</label>
-                            <input required inputMode="numeric" maxLength={11} value={dvaBvn} onChange={(e) => setDvaBvn(e.target.value.replace(/\D/g, '').slice(0, 11))} placeholder="11-digit BVN" className="w-full rounded-xl border border-slate-300 px-3 py-3 font-mono text-sm" />
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">Receiving bank</label>
+                            <select required value={dvaBankSlug} onChange={(e) => setDvaBankSlug(e.target.value)} className="w-full rounded-xl border border-slate-300 px-3.5 py-3 text-sm">
+                              <option value="">Select available bank</option>
+                              {dvaProviders.map((provider) => <option key={provider.slug} value={provider.slug}>{provider.name}</option>)}
+                            </select>
                           </div>
                           <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">Linked bank account number</label>
-                            <input required inputMode="numeric" maxLength={10} value={dvaLinkedAccount} onChange={(e) => setDvaLinkedAccount(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="10-digit account" className="w-full rounded-xl border border-slate-300 px-3 py-3 font-mono text-sm" />
-                          </div>
-                          <div>
-                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">Bank code</label>
-                            <input required inputMode="numeric" maxLength={10} value={dvaBankCode} onChange={(e) => setDvaBankCode(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="Linked bank code" className="w-full rounded-xl border border-slate-300 px-3 py-3 font-mono text-sm" />
+                            <label className="block text-xs font-semibold text-slate-700 mb-1.5">BVN (11 digits, not NIN)</label>
+                            <input required inputMode="numeric" maxLength={11} value={dvaBvn} onChange={(e) => setDvaBvn(e.target.value.replace(/\D/g, '').slice(0, 11))} placeholder="Enter your 11-digit BVN" className="w-full rounded-xl border border-slate-300 px-3 py-3 font-mono text-sm" />
                           </div>
                         </div>
+                        <details className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5">
+                          <summary className="cursor-pointer text-xs font-semibold text-slate-700">
+                            Optional: Linked bank account &amp; bank code (only if Paystack requires it)
+                          </summary>
+                          <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Linked bank account number</label>
+                              <input inputMode="numeric" maxLength={10} value={dvaLinkedAccount} onChange={(e) => setDvaLinkedAccount(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="10-digit account" className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-mono text-sm" />
+                            </div>
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1.5">Bank code</label>
+                              <input inputMode="numeric" maxLength={10} value={dvaBankCode} onChange={(e) => setDvaBankCode(e.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="Linked bank code" className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 font-mono text-sm" />
+                            </div>
+                          </div>
+                        </details>
                         <label className="flex items-start gap-2 text-xs text-slate-700">
                           <input type="checkbox" checked={dvaConsent} onChange={(e) => setDvaConsent(e.target.checked)} className="mt-0.5" />
-                          <span>I authorize SmartVarfy to send these details securely to Paystack for identity validation and dedicated-account assignment. SmartVarfy will not store my BVN or linked bank-account number.</span>
+                          <span>I authorize SmartVarfy to send my BVN securely to Paystack to verify my identity and generate a dedicated virtual account. SmartVarfy does not store my BVN or linked bank account number.</span>
                         </label>
-                        <button type="submit" disabled={dvaLoading || !dvaBankSlug} className="px-5 py-3 rounded-xl bg-[#0D5C2F] text-white text-sm font-semibold disabled:opacity-60">
-                          {dvaLoading ? 'Submitting securely…' : 'Request My Bank Account'}
+                        <button type="submit" disabled={dvaLoading || !dvaBankSlug} className="px-5 py-3 rounded-xl bg-[#0D5C2F] text-white text-sm font-semibold disabled:opacity-60 hover:bg-[#0A4B26]">
+                          {dvaLoading ? 'Generating account…' : 'Generate Virtual Account'}
                         </button>
                       </form>
                     )}
                   </>
                 )}
-                {dedicatedAccount?.status === 'failed' && dedicatedAccount.failureReason && <p className="text-xs text-red-700">{dedicatedAccount.failureReason}</p>}
+                {dedicatedAccount?.status === 'failed' && dedicatedAccount.failureReason && (
+                  <p className="text-xs text-red-700">{dedicatedAccount.failureReason}</p>
+                )}
               </div>
 
               <div className="rounded-2xl bg-white border border-slate-200 p-6">
@@ -2974,18 +3051,17 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                 {pendingPaymentRef && (gatewayMode === 'live_configured' || gatewayKeyNeedsResave) && (
                   <div className="mt-4 rounded-xl bg-[#EEF6F1] border border-[#C6E0D0] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="text-xs text-[#083D1F]">
-                      <p className="font-semibold">Paystack Deposit Pending: <span className="font-mono">{pendingPaymentRef}</span></p>
-                      <p className="mt-0.5 text-slate-700">After completing payment on Paystack, click Verify &amp; Credit to drop it into your wallet immediately.</p>
+                      <p className="font-semibold">Paystack Deposit Pending Confirmation</p>
+                      <p className="mt-0.5 text-slate-700">Your reference code has been sent to your Notification Bell. After completing payment on Paystack, tap Verify Payment to credit your wallet.</p>
                     </div>
                     <div className="flex flex-wrap gap-2 shrink-0">
-                      {paystackCheckoutUrl && (
+                      {isAllowedPaystackUrl(paystackCheckoutUrl) && (
                         <a
                           href={paystackCheckoutUrl}
-                          target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-[#0D5C2F] text-white text-xs font-semibold"
                         >
-                          Open Paystack Checkout
+                          Continue to Paystack
                         </a>
                       )}
                       <button
@@ -3002,9 +3078,10 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
 
                 {pendingPaymentRef && gatewayMode === 'sandbox_test' && (
                   <div className="mt-4 rounded-xl bg-amber-50 border border-amber-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <p className="text-xs text-amber-900">
-                      Pending Sandbox Deposit: <span className="font-mono font-semibold">{pendingPaymentRef}</span>
-                    </p>
+                    <div className="text-xs text-amber-900">
+                      <p className="font-semibold">Sandbox Deposit Pending</p>
+                      <p className="mt-0.5">Your reference code has been sent to your Notification Bell.</p>
+                    </div>
                     <button
                       type="button"
                       onClick={() => handleConfirmSandboxPayment(pendingPaymentRef)}
@@ -3078,7 +3155,9 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                         ) : payments.map((pay) => (
                           <tr key={pay.reference}>
                             <td className="py-3 px-4">
-                              <p className="font-mono text-[#083D1F]">{pay.reference}</p>
+                              <p className={pay.status === 'pending' ? 'font-medium text-[#083D1F]' : 'font-mono text-[#083D1F]'}>
+                                {pay.status === 'pending' ? 'Reference in Notification Bell' : pay.reference}
+                              </p>
                               <p className="text-[11px] text-slate-500 capitalize">{pay.gateway}</p>
                             </td>
                             <td className="py-3 px-4">

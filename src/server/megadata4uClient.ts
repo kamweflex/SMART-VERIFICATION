@@ -125,10 +125,11 @@ let userCache: { data: Record<string, unknown>; fetchedAt: number } | null = nul
 let networkCache: { data: Record<string, unknown>; fetchedAt: number } | null = null;
 
 export function readMegadata4uConfig(): Megadata4uConfig {
-  const apiKey =
+  const rawToken =
     process.env['MEGADATA4U_API_TOKEN']?.trim() ||
     process.env['MEGADATA4U_API_KEY']?.trim() ||
     '';
+  const apiKey = rawToken.replace(/^["']|["']$/g, '').trim();
   const rawBaseUrl = (process.env['MEGADATA4U_API_BASE_URL'] || DEFAULT_BASE_URL).trim();
   const rawAuthScheme = (process.env['MEGADATA4U_AUTH_SCHEME'] || 'Token').trim();
   const rawEnv = (process.env['MEGADATA4U_ENVIRONMENT'] || 'live').trim().toLowerCase();
@@ -243,8 +244,17 @@ export async function callMegadata4u(
       signal: controller.signal,
     });
 
-    const contentType = response.headers.get('content-type') || '';
-    const raw = contentType.includes('application/json') ? await response.json().catch(() => null) : null;
+    const rawText = await response.text().catch(() => '');
+    const trimmedText = rawText.trim();
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    let raw: unknown = null;
+    if (contentType.includes('application/json') || trimmedText.startsWith('{')) {
+      try {
+        raw = trimmedText ? JSON.parse(trimmedText) : null;
+      } catch {
+        raw = null;
+      }
+    }
     const data = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
 
     if (!response.ok) {
@@ -300,15 +310,25 @@ export function extractAccountSummary(payload: Record<string, unknown>): Megadat
       ? (payload['user'] as Record<string, unknown>)
       : payload;
 
+  const parseMoney = (val: unknown): number => {
+    if (typeof val === 'number' && Number.isFinite(val)) return val;
+    if (typeof val === 'string') {
+      const cleaned = val.replace(/[^0-9.-]/g, '');
+      const n = Number(cleaned);
+      return Number.isFinite(n) ? n : 0;
+    }
+    return 0;
+  };
+
   return {
     username: typeof userObj['username'] === 'string' ? userObj['username'] : null,
     fullName: typeof userObj['FullName'] === 'string' ? userObj['FullName'] : null,
     email: typeof userObj['email'] === 'string' ? userObj['email'] : null,
     phone: typeof userObj['Phone'] === 'string' ? userObj['Phone'] : null,
     userType: typeof userObj['user_type'] === 'string' ? userObj['user_type'] : null,
-    walletBalance: Number(userObj['wallet_balance'] ?? userObj['Account_Balance'] ?? 0) || 0,
-    accountBalance: Number(userObj['Account_Balance'] ?? userObj['wallet_balance'] ?? 0) || 0,
-    bonusBalance: Number(userObj['bonus_balance'] ?? 0) || 0,
+    walletBalance: parseMoney(userObj['wallet_balance'] ?? userObj['Account_Balance'] ?? 0),
+    accountBalance: parseMoney(userObj['Account_Balance'] ?? userObj['wallet_balance'] ?? 0),
+    bonusBalance: parseMoney(userObj['bonus_balance'] ?? 0),
     emailVerified: Boolean(userObj['email_verify']),
     accountVerified: Boolean(userObj['verify']),
   };

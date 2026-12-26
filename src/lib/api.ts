@@ -23,7 +23,7 @@ function isRetryableStatus(status: number): boolean {
   return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
 }
 
-function resolveApiUrl(path: string): string {
+export function resolveApiUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) return path;
   if (!API_BASE_URL) return path;
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
@@ -155,13 +155,36 @@ export async function downloadAuthenticatedFile(
   }
 
   const finishActivity = beginButtonActivity({ isMutation: false });
+  const targetUrl = resolveApiUrl(path);
 
   try {
-    const res = await fetch(resolveApiUrl(path), {
-      method: 'GET',
-      headers,
-      credentials: 'include',
-    });
+    let res: Response | null = null;
+    for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+      try {
+        const candidate = await fetch(targetUrl, {
+          method: 'GET',
+          headers,
+          credentials: 'include',
+        });
+        const exhausted = candidate.headers.get('x-sv-retries-exhausted') === '1';
+        if (!candidate.ok && !exhausted && isRetryableStatus(candidate.status) && attempt < RETRY_DELAYS_MS.length) {
+          await sleep(RETRY_DELAYS_MS[attempt]);
+          continue;
+        }
+        res = candidate;
+        break;
+      } catch (fetchErr) {
+        if (attempt < RETRY_DELAYS_MS.length) {
+          await sleep(RETRY_DELAYS_MS[attempt]);
+          continue;
+        }
+        throw new ApiError(HIGH_TRAFFIC_MESSAGE, 503, { cause: fetchErr instanceof Error ? fetchErr.message : 'network' });
+      }
+    }
+
+    if (!res) {
+      throw new ApiError(HIGH_TRAFFIC_MESSAGE, 503);
+    }
 
     if (!res.ok) {
       let errorMsg = `Download failed (${res.status})`;
@@ -177,6 +200,11 @@ export async function downloadAuthenticatedFile(
     const filenameMatch = disposition.match(/filename="?([^";\n]+)"?/i);
     const filename = filenameMatch?.[1]?.trim() || fallbackFilename;
     const source = res.headers.get('x-slip-source') || undefined;
+
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    if (fallbackFilename.toLowerCase().endsWith('.pdf') && !ct.includes('application/pdf') && !ct.includes('application/octet-stream')) {
+      throw new ApiError('The server did not return a valid PDF document. Please try again.', 502);
+    }
 
     const blob = await res.blob();
     const blobUrl = URL.createObjectURL(blob);

@@ -906,7 +906,12 @@ export async function fetchAllowlistedPdfFromUrl(rawUrl: string): Promise<Buffer
     if (ct.includes('application/json')) {
       const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
       const dataObj = (json['data'] && typeof json['data'] === 'object' ? json['data'] : json) as Record<string, unknown>;
-      const b64 = dataObj['pdf_base64'] || dataObj['slip_base64'] || dataObj['pdf'];
+      const b64 =
+        dataObj['pdf_base64'] ||
+        dataObj['slip_base64'] ||
+        dataObj['pdfBase64'] ||
+        dataObj['slipBase64'] ||
+        dataObj['pdf'];
       if (typeof b64 === 'string' && b64.trim()) {
         const clean = b64.replace(/^data:application\/pdf;base64,/i, '').trim();
         const buf = Buffer.from(clean, 'base64');
@@ -977,8 +982,6 @@ export async function fetchLiveProviderSlipPdf(params: {
 
   const cleanPath = mapping.path.trim();
   const method = mapping.method === 'GET' ? 'GET' : 'POST';
-  // Normalize configured paths consistently with verification endpoints. This avoids
-  // accidental duplicated API prefixes such as /api/v1/api/v1/... .
   const targetUrl = joinProviderUrl(baseCheck.normalized, cleanPath);
   const refValue = params.transactionId || params.providerReference || params.reference;
   const payload: Record<string, string> = {
@@ -996,109 +999,65 @@ export async function fetchLiveProviderSlipPdf(params: {
         ? `${targetUrl}${targetUrl.includes('?') ? '&' : '?'}${new URLSearchParams(payload).toString()}`
         : targetUrl;
 
+    const reqHeaders: Record<string, string> = {
+      ...buildProviderAuthHeaders(config),
+      Accept: 'application/pdf, application/json',
+    };
+    if (method === 'GET') {
+      delete reqHeaders['Content-Type'];
+    }
+
     const response = await fetch(fetchUrl, {
       method,
-      headers: {
-        ...buildProviderAuthHeaders(config),
-        Accept: 'application/pdf, application/octet-stream, application/json',
-      },
+      headers: reqHeaders,
       body: method === 'POST' ? JSON.stringify(payload) : undefined,
       signal: controller.signal,
     });
 
+    if (!response.ok) return null;
     const contentType = (response.headers.get('content-type') || '').toLowerCase();
-    if (!response.ok) {
-      // Safe diagnostics only: never log credentials, identity fields, references, or bodies.
-      console.warn('[provider-slip] download endpoint rejected request', {
-        provider: config.providerName,
-        status: response.status,
-        contentType: contentType.split(';')[0] || 'unknown',
-        path: cleanPath,
-      });
-      return null;
-    }
 
-    // Some providers serve valid PDFs as application/octet-stream or omit the
-    // content-type. Detect the PDF signature before attempting JSON parsing.
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length > 16 && bytes.length <= 14_000_000 && bytes.subarray(0, 5).toString('ascii') === '%PDF-') {
-      return bytes;
-    }
-
-    if (!contentType.includes('json')) {
-      console.warn('[provider-slip] response was not a PDF or JSON envelope', {
-        provider: config.providerName,
-        status: response.status,
-        contentType: contentType.split(';')[0] || 'unknown',
-        bytes: bytes.length,
-        path: cleanPath,
-      });
-      return null;
-    }
-
-    let json: Record<string, unknown>;
-    try {
-      json = JSON.parse(bytes.toString('utf8')) as Record<string, unknown>;
-    } catch {
-      console.warn('[provider-slip] provider returned invalid JSON', {
-        provider: config.providerName,
-        status: response.status,
-        contentType: contentType.split(';')[0] || 'unknown',
-        path: cleanPath,
-      });
-      return null;
-    }
-
-    // Provider envelopes vary (root/data/result/data.result). Search only known
-    // PDF fields in a bounded object tree; do not treat arbitrary fields as URLs.
-    const nodes: Record<string, unknown>[] = [];
-    const visit = (value: unknown, depth: number): void => {
-      if (!value || typeof value !== 'object' || Array.isArray(value) || depth > 5 || nodes.length >= 40) return;
-      const node = value as Record<string, unknown>;
-      nodes.push(node);
-      for (const child of Object.values(node)) visit(child, depth + 1);
-    };
-    visit(json, 0);
-
-    const pickString = (keys: string[]): string | null => {
-      for (const node of nodes) {
-        for (const key of keys) {
-          const value = node[key];
-          if (typeof value === 'string' && value.trim()) return value.trim();
-        }
+    if (contentType.includes('application/pdf') || contentType.includes('application/octet-stream')) {
+      const buf = Buffer.from(await response.arrayBuffer());
+      if (buf.length > 16 && buf.length <= 14_000_000 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
+        return buf;
       }
       return null;
-    };
+    }
 
-    const b64 = pickString(['pdf_base64', 'slip_base64', 'pdf_data', 'slip_data', 'pdf']);
-    if (b64 && b64.length <= 14_000_000) {
-      const clean = b64.replace(/^data:application\/pdf;base64,/i, '').replace(/\s+/g, '');
+    const rawBytes = Buffer.from(await response.arrayBuffer());
+    if (rawBytes.length > 16 && rawBytes.length <= 14_000_000 && rawBytes.subarray(0, 5).toString('ascii') === '%PDF-') {
+      return rawBytes;
+    }
+
+    const text = rawBytes.toString('utf8').trim();
+    const json = text.startsWith('{') ? (JSON.parse(text) as Record<string, unknown>) : {};
+    const dataObj = (json['data'] && typeof json['data'] === 'object' ? json['data'] : json) as Record<string, unknown>;
+    const b64 =
+      dataObj['pdf_base64'] ||
+      dataObj['slip_base64'] ||
+      dataObj['pdfBase64'] ||
+      dataObj['slipBase64'] ||
+      dataObj['pdf'];
+    if (typeof b64 === 'string' && b64.trim()) {
+      const clean = b64.replace(/^data:application\/pdf;base64,/i, '').trim();
       const buf = Buffer.from(clean, 'base64');
       if (buf.length > 16 && buf.length <= 14_000_000 && buf.subarray(0, 5).toString('ascii') === '%PDF-') {
         return buf;
       }
     }
-
-    const url = pickString(['download_url', 'pdf_url', 'slip_url']);
-    if (url && url.startsWith('https://')) {
-      const downloaded = await fetchAllowlistedPdfFromUrl(url);
-      if (downloaded) return downloaded;
+    const url =
+      dataObj['download_url'] ||
+      dataObj['pdf_url'] ||
+      dataObj['slip_url'] ||
+      dataObj['downloadUrl'] ||
+      dataObj['pdfUrl'] ||
+      dataObj['slipUrl'];
+    if (typeof url === 'string' && url.trim().startsWith('https://')) {
+      return await fetchAllowlistedPdfFromUrl(url.trim());
     }
-
-    console.warn('[provider-slip] successful response did not contain a usable PDF', {
-      provider: config.providerName,
-      status: response.status,
-      contentType: contentType.split(';')[0] || 'unknown',
-      topLevelKeys: Object.keys(json).slice(0, 20),
-      path: cleanPath,
-    });
     return null;
-  } catch (error) {
-    console.warn('[provider-slip] request failed', {
-      provider: config.providerName,
-      path: cleanPath,
-      reason: error instanceof Error && error.name === 'AbortError' ? 'timeout' : 'network_or_parse_error',
-    });
+  } catch {
     return null;
   } finally {
     clearTimeout(timeout);

@@ -197,12 +197,14 @@ export default {
       const isAuth = incoming.pathname.startsWith("/api/auth/");
       const isPublicServices = incoming.pathname === "/api/services";
       const method = request.method.toUpperCase();
+      const isVtuPurchase = method === "POST" && incoming.pathname === "/api/customer/vtu/purchase";
       const isThrottledVerification =
         (method === "POST" && incoming.pathname === "/api/customer/verifications") ||
         incoming.pathname.startsWith("/api/v1/");
 
-      // Never throttle or delay health probes, Paystack webhooks, login/session routes, or service catalog reads
-      if (isHealth || isWebhook || isAuth || isPublicServices) {
+      // Never throttle or delay health probes, Paystack webhooks, login/session routes, service catalog reads, or VTU purchases.
+      // Never auto-retry VTU purchase POSTs to prevent duplicate upstream orders.
+      if (isHealth || isWebhook || isAuth || isPublicServices || isVtuPurchase) {
         const directRequest = new Request(target.toString(), {
           method,
           headers,

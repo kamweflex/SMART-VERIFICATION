@@ -243,10 +243,10 @@ async function paystackDvaRequest<T>(secretKey: string, path: string, method: 'G
       message?: string;
       data?: T;
     };
-    if (!response.ok || payload.status !== true || payload.data === undefined) {
+    if (!response.ok || payload.status !== true || (method === 'GET' && payload.data === undefined)) {
       return { ok: false, error: payload.message || `Paystack DVA request failed (HTTP ${response.status}).`, definitive: true };
     }
-    return { ok: true, data: payload.data, message: payload.message || 'Request accepted.' };
+    return { ok: true, data: payload.data as T, message: payload.message || 'Request accepted.' };
   } catch (error) {
     return {
       ok: false,
@@ -290,24 +290,27 @@ export async function assignPaystackDedicatedAccount(params: {
   phone: string;
   preferredBank: string;
   bvn: string;
-  accountNumber: string;
-  bankCode: string;
+  accountNumber?: string;
+  bankCode?: string;
 }): Promise<{ ok: true; message: string } | { ok: false; error: string; definitive: boolean }> {
+  const payload: Record<string, unknown> = {
+    email: params.email,
+    first_name: params.firstName,
+    last_name: params.lastName,
+    phone: params.phone,
+    preferred_bank: params.preferredBank,
+    country: 'NG',
+    bvn: params.bvn,
+  };
+  if (params.accountNumber && params.bankCode) {
+    payload.account_number = params.accountNumber;
+    payload.bank_code = params.bankCode;
+  }
   const result = await paystackDvaRequest<unknown>(
     params.secretKey,
     '/dedicated_account/assign',
     'POST',
-    {
-      email: params.email,
-      first_name: params.firstName,
-      last_name: params.lastName,
-      phone: params.phone,
-      preferred_bank: params.preferredBank,
-      country: 'NG',
-      bvn: params.bvn,
-      account_number: params.accountNumber,
-      bank_code: params.bankCode,
-    },
+    payload,
   );
   return result.ok ? { ok: true, message: result.message } : result;
 }

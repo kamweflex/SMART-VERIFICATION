@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/index.ts';
 import {
@@ -804,7 +804,7 @@ async function resolveAuthorizedDataForRow(params: {
     const [logRow] = await db
       .select({ responseRedacted: apiRequestLogs.responseRedacted })
       .from(apiRequestLogs)
-      .where(and(eq(apiRequestLogs.requestId, params.requestId), eq(apiRequestLogs.httpStatus, 200)))
+      .where(and(eq(apiRequestLogs.requestId, params.requestId), inArray(apiRequestLogs.httpStatus, [200, 201])))
       .orderBy(desc(apiRequestLogs.id))
       .limit(1);
 
@@ -1131,7 +1131,11 @@ router.get('/customer/verifications/:reference/slip', requireAuth, async (req: A
 
       // 2. If record was executed live, attempt configured Hubbu slips.download endpoint
       if (isLive) {
-        const txId = typeof authorizedData?.['transaction_id'] === 'string' ? authorizedData['transaction_id'] : null;
+        const rawTxId = authorizedData?.['transaction_id'];
+        const txId =
+          (typeof rawTxId === 'string' || typeof rawTxId === 'number') && String(rawTxId).trim()
+            ? String(rawTxId).trim()
+            : null;
         const livePdf = await fetchLiveProviderSlipPdf({
           reference: row.reference,
           providerReference: row.providerReference,
@@ -1413,14 +1417,36 @@ router.get('/customer/wallet/dedicated-account/providers', requireAuth, async (_
 router.post('/customer/wallet/dedicated-account/request', requireAuth, async (req: AuthRequest, res) => {
   const schema = z.object({
     preferredBank: z.string().min(2).max(80),
-    bvn: z.string().regex(/^\d{11}$/),
-    accountNumber: z.string().regex(/^\d{10}$/),
-    bankCode: z.string().regex(/^\d{3,10}$/),
+    bvn: z.string().regex(/^\d{11}$/, 'Enter a valid 11-digit BVN.'),
+    accountNumber: z.string().trim().optional().transform((v) => (v ? v : undefined)),
+    bankCode: z.string().trim().optional().transform((v) => (v ? v : undefined)),
     consentAccepted: z.literal(true),
+  }).superRefine((val, ctx) => {
+    const hasAcc = Boolean(val.accountNumber);
+    const hasCode = Boolean(val.bankCode);
+    if (hasAcc !== hasCode) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Provide both your 10-digit linked bank account number and bank code, or leave both blank to try BVN only.',
+      });
+      return;
+    }
+    if (val.accountNumber && !/^\d{10}$/.test(val.accountNumber)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Linked bank account number must be 10 digits.',
+      });
+    }
+    if (val.bankCode && !/^\d{3,10}$/.test(val.bankCode)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Bank code must be 3 to 10 digits.',
+      });
+    }
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Select a transfer bank, enter a valid 11-digit BVN and 10-digit linked bank account number, and confirm consent.' });
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Select a transfer bank, enter a valid 11-digit BVN, and confirm consent.' });
     return;
   }
 
@@ -1489,8 +1515,9 @@ router.post('/customer/wallet/dedicated-account/request', requireAuth, async (re
       phone: user.phone,
       preferredBank: parsed.data.preferredBank,
       bvn: parsed.data.bvn,
-      accountNumber: parsed.data.accountNumber,
-      bankCode: parsed.data.bankCode,
+      ...(parsed.data.accountNumber && parsed.data.bankCode
+        ? { accountNumber: parsed.data.accountNumber, bankCode: parsed.data.bankCode }
+        : {}),
     });
 
     if (!assigned.ok) {
@@ -1631,6 +1658,17 @@ router.post('/customer/wallet/initialize-funding', requireAuth, async (req: Auth
       })
       .returning();
 
+    const formattedNaira = `₦${(amountKobo / 100).toLocaleString('en-NG', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+    await createNotification({
+      userId,
+      title: paystack.mode === 'sandbox_test' ? 'Sandbox Deposit Initiated' : 'Paystack Deposit Initiated',
+      message: `Deposit of ${formattedNaira} initiated. Reference: ${reference}.`,
+      type: 'info',
+    });
+
     res.status(201).json({
       payment,
       authorizationUrl,
@@ -1638,8 +1676,8 @@ router.post('/customer/wallet/initialize-funding', requireAuth, async (req: Auth
       gatewayProvider: 'paystack',
       message:
         paystack.mode === 'sandbox_test'
-          ? 'Paystack secret key is not saved yet. Testing in sandbox mode (wallet credits only after server confirmation).'
-          : 'Paystack checkout initialized. Complete payment on Paystack, then click Verify Payment or wait for webhook confirmation.',
+          ? 'Sandbox deposit initialized. Your reference has been sent to your Notification Bell.'
+          : 'Redirecting to Paystack checkout. Your reference has been sent to your Notification Bell.',
     });
   } catch (error) {
     console.error('Initialize funding error:', error instanceof Error ? error.message : 'unknown');

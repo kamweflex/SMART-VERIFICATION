@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   CircleAlert,
@@ -108,6 +108,7 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
   const [loading, setLoading] = useState(false);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
   const [catalogError, setCatalogError] = useState('');
   const [feedback, setFeedbackState] = useState<{
     kind: 'success' | 'warning' | 'error';
@@ -292,6 +293,7 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
   };
 
   const submitPurchase = async (payload: Record<string, unknown>) => {
+    if (submitLockRef.current) return;
     setFeedback(null);
     if (!catalog?.hasPin) {
       setFeedback({ kind: 'error', text: 'Please set your 4-digit Transaction PIN in Account & PIN before making purchases.' });
@@ -301,6 +303,7 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
       setFeedback({ kind: 'error', text: 'Enter your 4-digit Transaction PIN to confirm this order.' });
       return;
     }
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
       const res = await apiRequest<{
@@ -316,7 +319,7 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
         body: JSON.stringify({
           ...payload,
           transactionPin: transactionPin.trim(),
-          idempotencyKey: generateIdempotencyKey(),
+          idempotencyKey: generateIdempotencyKey('vtu'),
         }),
       });
 
@@ -345,6 +348,7 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
         text: err instanceof Error ? err.message : 'Order could not be completed.',
       });
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };
@@ -519,7 +523,7 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
                   >
                     {filteredDataPlans.map((p) => (
                       <option key={p.id} value={String(p.id)}>
-                        {p.plan} · {p.plan_type} ({p.month_validate}) — ₦{p.priceNaira.toLocaleString('en-NG')}
+                        {p.plan} · {p.plan_type} ({p.month_validate}) — {formatNaira(p.priceKobo)}
                       </option>
                     ))}
                   </select>
@@ -659,7 +663,7 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
                   >
                     {cableBucket.map((p) => (
                       <option key={p.id} value={String(p.id)}>
-                        {p.package} — ₦{p.priceNaira.toLocaleString('en-NG')}
+                        {p.package} — {formatNaira(p.priceKobo)}
                       </option>
                     ))}
                     {cableBucket.length === 0 && <option value="">No packages currently available</option>}
