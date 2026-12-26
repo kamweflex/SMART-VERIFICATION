@@ -1430,7 +1430,7 @@ router.get('/customer/wallet', requireAuth, async (req: AuthRequest, res) => {
 // Initialize Wallet Funding via Paystack (creates pending payment record; balance is NOT credited here!)
 router.post('/customer/wallet/initialize-funding', requireAuth, async (req: AuthRequest, res) => {
   const schema = z.object({
-    amountNaira: z.number().int('Enter a whole Naira amount.').min(300, 'Minimum wallet deposit is ₦300.').max(5_000_000, 'Maximum single deposit is ₦5,000,000.'),
+    amountNaira: z.number().int('Enter a whole Naira amount.').min(500, 'Minimum wallet deposit is ₦500.').max(5_000_000, 'Maximum single deposit is ₦5,000,000.'),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
