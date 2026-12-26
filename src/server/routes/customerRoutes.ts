@@ -1833,6 +1833,13 @@ router.post('/customer/wallet/verify-paystack', requireAuth, async (req: AuthReq
 
   try {
     const paystack = await getPaystackConfig();
+    if (process.env['NODE_ENV'] === 'production' && paystack.mode !== 'live_configured') {
+      res.status(503).json({
+        error: 'Live Paystack credentials are required before production deposits can be verified.',
+        code: 'LIVE_PAYMENT_GATEWAY_REQUIRED',
+      });
+      return;
+    }
     if (!paystack.secretKey) {
       res.status(503).json({
         error: paystack.keyNeedsResave
