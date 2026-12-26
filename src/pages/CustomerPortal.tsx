@@ -1538,7 +1538,6 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
           {/* ===================== TAB: DASHBOARD OVERVIEW ===================== */}
           {tab === 'overview' && (
             <div className="space-y-6">
-              {user.admin && <CentralProviderWalletPanel />}
               {/* Greeting header */}
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
                 <div>
@@ -1551,53 +1550,18 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
                       : `Signed in as ${user.email}`}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={loadDashboard}
-                  disabled={loadingData}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-[#083D1F] self-start min-h-[36px]"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
-                  Refresh Balance
-                </button>
               </div>
 
-              {/* Compact Wallet Balance & Funding Strip */}
-              <div className="rounded-2xl bg-[#0D5C2F] text-white px-4 py-3.5 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
-                <div className="flex items-center justify-between sm:justify-start gap-3 min-w-0">
-                  <div className="min-w-0">
-                    <p className="text-[11px] font-medium text-emerald-100/90">Wallet Balance</p>
-                    <p className="font-mono text-2xl sm:text-[1.7rem] font-bold tracking-tight tabular-nums leading-tight">
-                      {hideBalance ? '₦ ••••••' : formatNaira(wallet.balanceKobo)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setHideBalance((v) => !v)}
-                    aria-label={hideBalance ? 'Show wallet balance' : 'Hide wallet balance'}
-                    className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white shrink-0"
-                  >
-                    {hideBalance ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setTab('wallet')}
-                    className="flex-1 sm:flex-initial py-2 px-4 rounded-lg bg-white text-[#0D5C2F] hover:bg-emerald-50 text-xs font-bold transition-colors whitespace-nowrap"
-                  >
-                    Fund Wallet
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTab('wallet')}
-                    className="flex-1 sm:flex-initial py-2 px-3.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition-colors whitespace-nowrap"
-                  >
-                    Funding History
-                  </button>
-                </div>
-              </div>
+              <CentralProviderWalletPanel
+                showProviders={Boolean(user.admin)}
+                walletBalanceKobo={wallet.balanceKobo}
+                hideBalance={hideBalance}
+                onToggleHideBalance={() => setHideBalance((v) => !v)}
+                onFundWallet={() => setTab('wallet')}
+                onFundingHistory={() => setTab('wallet')}
+                onRefreshWallet={loadDashboard}
+                loadingWallet={loadingData}
+              />
 
               {/* ALL SERVICES GRID (categorized matching screenshots) */}
               <div className="rounded-2xl bg-white border border-slate-200 p-5 sm:p-7 space-y-8">

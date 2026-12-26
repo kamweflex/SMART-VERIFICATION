@@ -307,29 +307,59 @@ export function extractProviderMessage(data: Record<string, unknown> | null): st
 }
 
 export function extractAccountSummary(payload: Record<string, unknown>): Megadata4uAccountSummary {
+  const asRecord = (value: unknown): Record<string, unknown> | null =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : null;
+  const dataObject = asRecord(payload['data']);
   const userObj =
-    payload['user'] && typeof payload['user'] === 'object' && !Array.isArray(payload['user'])
-      ? (payload['user'] as Record<string, unknown>)
-      : payload;
+    asRecord(payload['user']) ||
+    asRecord(dataObject?.['user']) ||
+    asRecord(payload['account']) ||
+    asRecord(dataObject?.['account']) ||
+    dataObject ||
+    payload;
 
   const parseMoney = (val: unknown): number => {
     if (typeof val === 'number' && Number.isFinite(val)) return val;
-    if (typeof val === 'string') {
-      const cleaned = val.replace(/[^0-9.-]/g, '');
+    if (typeof val === 'string' && val.trim()) {
+      const cleaned = val.replace(/,/g, '').replace(/[^0-9.-]/g, '');
+      if (!cleaned || cleaned === '-' || cleaned === '.' || cleaned === '-.') return 0;
       const n = Number(cleaned);
       return Number.isFinite(n) ? n : 0;
     }
     return 0;
   };
 
-  const rawWalletBalance = userObj['wallet_balance'];
-  const rawAccountBalance = userObj['Account_Balance'];
-  const rawBalance = rawAccountBalance ?? rawWalletBalance;
+  const balanceKeys = [
+    'Account_Balance', 'account_balance', 'accountBalance',
+    'wallet_balance', 'walletBalance', 'balance',
+    'available_balance', 'availableBalance', 'main_balance', 'mainBalance',
+  ] as const;
+  const candidates = [userObj, asRecord(payload['user']), asRecord(payload['account']), dataObject, payload]
+    .filter((item): item is Record<string, unknown> => Boolean(item));
+  let rawBalance: unknown;
+  for (const candidate of candidates) {
+    const key = balanceKeys.find((name) => candidate[name] !== undefined && candidate[name] !== null && candidate[name] !== '');
+    if (key) {
+      rawBalance = candidate[key];
+      break;
+    }
+  }
+  const normalizedBalance =
+    typeof rawBalance === 'string' ? rawBalance.replace(/,/g, '').replace(/[^0-9.-]/g, '') : rawBalance;
   const balanceAvailable =
     (typeof rawBalance === 'number' && Number.isFinite(rawBalance)) ||
     (typeof rawBalance === 'string' &&
       rawBalance.trim().length > 0 &&
-      Number.isFinite(Number(rawBalance.replace(/[^0-9.-]/g, ''))));
+      typeof normalizedBalance === 'string' &&
+      normalizedBalance.length > 0 &&
+      normalizedBalance !== '-' &&
+      normalizedBalance !== '.' &&
+      normalizedBalance !== '-.' &&
+      Number.isFinite(Number(normalizedBalance)));
+  const rawWalletBalance = userObj['wallet_balance'] ?? rawBalance;
+  const rawAccountBalance = userObj['Account_Balance'] ?? rawBalance;
 
   return {
     username: typeof userObj['username'] === 'string' ? userObj['username'] : null,
