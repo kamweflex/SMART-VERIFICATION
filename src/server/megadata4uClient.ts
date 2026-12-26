@@ -533,7 +533,7 @@ export async function submitMegadata4uPurchase(
   // Redact long numeric identifiers in case a provider includes one in its message.
   if (!result.ok || ['failed', 'error', 'reversed'].includes(rawStatus)) {
     const diagnosticMessage = (apiMessage || result.error || 'Provider returned no error message.')
-      .replace(/\\b\\d{7,}\\b/g, '[redacted-number]')
+      .replace(/\b\d{7,}\b/g, '[redacted-number]')
       .slice(0, 180);
     console.warn('[VTU provider] purchase failed or needs investigation', {
       endpointPath,
