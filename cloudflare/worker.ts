@@ -3,7 +3,6 @@ interface Env {
   BACKEND_ORIGIN?: string;
 }
 
-const HIGH_TRAFFIC_MESSAGE = "High traffic, please try again in a few seconds";
 const RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
 // Deduplicate simultaneous identical in-flight verification requests inside this isolate.
 // Durable traffic controls belong at the edge/backend limiter, not in a per-isolate queue
