@@ -1033,7 +1033,14 @@ export async function fetchLiveProviderSlipPdf(params: {
     return null;
   }
 
-  const mapping = config.endpointMappings['slips.download'];
+  const isHubbu = config.providerName.trim().toLowerCase() === 'hubbu';
+  // Hubbu OpenAPI: GET /api/v1/slips/download?file=<base64url-token>.
+  // Use the documented default even if the admin mapping is missing or still
+  // contains the stale POST method from the earlier UI configuration.
+  const configuredMapping = config.endpointMappings['slips.download'];
+  const mapping: EndpointMappingEntry | undefined = configuredMapping || (
+    isHubbu ? { path: '/api/v1/slips/download', method: 'GET' } : undefined
+  );
   if (!mapping || !mapping.path || !mapping.path.trim().startsWith('/')) {
     console.warn('[official-slip] endpoint mapping missing or invalid:', JSON.stringify({
       mappingPresent: Boolean(mapping),
@@ -1042,26 +1049,54 @@ export async function fetchLiveProviderSlipPdf(params: {
     return null;
   }
 
-  const cleanPath = mapping.path.trim();
-  const method = mapping.method === 'GET' ? 'GET' : 'POST';
+  let cleanPath = mapping.path.trim();
+  // The OpenAPI server base is /api/v1. Support both root-domain base URLs
+  // and base URLs that already include /api/v1 without duplicating the prefix.
+  if (isHubbu && cleanPath.replace(/\/+$/, '') === '/slips/download' && !baseCheck.normalized.replace(/\/+$/, '').endsWith('/api/v1')) {
+    cleanPath = '/api/v1/slips/download';
+  }
+  // Hubbu's published spec is authoritative: the slips download operation is GET.
+  const method = isHubbu ? 'GET' : mapping.method === 'GET' ? 'GET' : 'POST';
   const targetUrl = joinProviderUrl(baseCheck.normalized, cleanPath);
-  // Hubbu may distinguish its provider reference from our transaction ID.
-  // Keep both fields accurate instead of overwriting them with the same value.
+
+  // Hubbu requires the base64url token from the verification response's download_url.
+  // Do not substitute our internal reference or provider transaction ID for this token.
+  let fileToken = '';
+  if (isHubbu && params.downloadUrl) {
+    try {
+      // Hubbu may return an absolute URL or a relative API URL in download_url.
+      // Resolve relative URLs against the configured provider origin before reading
+      // the documented file query token.
+      const downloadUrl = new URL(params.downloadUrl, baseCheck.normalized + '/');
+      fileToken = downloadUrl.searchParams.get('file') || '';
+    } catch {
+      fileToken = '';
+    }
+  }
+
   const referenceValue = params.providerReference || params.reference;
   const transactionIdValue = params.transactionId || params.providerReference || params.reference;
-  const payload: Record<string, string> = {
-    reference: referenceValue,
-    transaction_id: transactionIdValue,
-    slip_type: params.slipType || 'regular',
-    type: params.slipType || 'regular',
-  };
-  // Honor the same Admin Console field mapping used by verification requests.
-  // Keep canonical keys as compatibility fallbacks while also emitting mapped
-  // provider keys, since provider implementations differ in their contracts.
-  for (const [ourKey, providerKeyRaw] of Object.entries(mapping.fieldMap || {})) {
-    const providerKey = providerKeyRaw.trim();
-    const value = payload[ourKey];
-    if (providerKey && value !== undefined) payload[providerKey] = value;
+  const payload: Record<string, string> = isHubbu
+    ? (fileToken ? { file: fileToken } : {})
+    : {
+        reference: referenceValue,
+        transaction_id: transactionIdValue,
+        slip_type: params.slipType || 'regular',
+        type: params.slipType || 'regular',
+      };
+
+  if (isHubbu && !fileToken) {
+    console.warn('[official-slip] Hubbu download requires the file token from download_url; token unavailable');
+    return null;
+  }
+
+  // Honor custom mappings for non-Hubbu provider implementations.
+  if (!isHubbu) {
+    for (const [ourKey, providerKeyRaw] of Object.entries(mapping.fieldMap || {})) {
+      const providerKey = providerKeyRaw.trim();
+      const value = payload[ourKey];
+      if (providerKey && value !== undefined) payload[providerKey] = value;
+    }
   }
 
   const controller = new AbortController();
