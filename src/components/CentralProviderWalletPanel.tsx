@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshCw, ShieldCheck, Wallet, AlertCircle, Eye, EyeOff } from 'lucide-react';
+import { RefreshCw, ShieldCheck, Eye, EyeOff } from 'lucide-react';
 import { apiRequest, formatNaira } from '../lib/api.ts';
 
 type ProviderBalance = {
