@@ -366,8 +366,27 @@ export const CustomerPortal: React.FC<CustomerPortalProps> = ({
   const [previewOtp, setPreviewOtp] = useState<string | null>(null);
   const [previewVerifyUrl, setPreviewVerifyUrl] = useState<string | null>(null);
 
+  // Older live API deployments may omit the service `code` field from
+  // /api/services even though the service is enabled. Resolve known catalog
+  // entries by their stable display name as a compatibility fallback.
+  const SERVICE_NAME_FALLBACKS: Record<string, string> = {
+    nin_verify: 'NIN Verification',
+    nin_info_match: 'NIN Information Verification',
+    bvn_verify: 'BVN Verification',
+    bvn_info_match: 'BVN Information Verification',
+    cac_verify: 'CAC Business Verification',
+    nin_modification: 'NIN Modification Request',
+    bvn_modification: 'BVN Modification Request',
+    nin_validation: 'NIN Validation',
+    nin_personalisation: 'NIN Personalisation',
+    ipe_clearance: 'IPE Clearance',
+    bvn_retrieval: 'BVN Retrieve',
+  };
   const findService = useCallback(
-    (code: string) => services.find((s) => s.code === code) || null,
+    (code: string) =>
+      services.find((s) => s.code === code) ||
+      services.find((s) => s.name?.trim().toLowerCase() === SERVICE_NAME_FALLBACKS[code]?.toLowerCase()) ||
+      null,
     [services],
   );
 
