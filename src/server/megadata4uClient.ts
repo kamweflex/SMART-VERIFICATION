@@ -529,6 +529,22 @@ export async function submitMegadata4uPurchase(
         : null;
   const apiMessage = extractProviderMessage(data);
 
+  // Log actionable provider diagnostics without logging credentials, PINs, or purchase payloads.
+  // Redact long numeric identifiers in case a provider includes one in its message.
+  if (!result.ok || ['failed', 'error', 'reversed'].includes(rawStatus)) {
+    const diagnosticMessage = (apiMessage || result.error || 'Provider returned no error message.')
+      .replace(/\b\d{7,}\b/g, '[redacted-number]')
+      .slice(0, 180);
+    console.warn('[VTU provider] purchase failed or needs investigation', {
+      endpointPath,
+      httpStatus: result.status,
+      providerStatus: rawStatus || null,
+      timedOut: Boolean(result.timedOut),
+      networkError: Boolean(result.networkError),
+      message: diagnosticMessage,
+    });
+  }
+
   const token =
     typeof data['token'] === 'string' && data['token'].trim()
       ? data['token'].trim()
