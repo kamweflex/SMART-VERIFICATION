@@ -220,6 +220,30 @@ export async function verifyPaystackTransaction(params: {
 }
 
 
+export interface PaystackBank {
+  name: string;
+  code: string;
+}
+
+export async function getPaystackBanks(secretKey: string): Promise<
+  | { ok: true; banks: PaystackBank[] }
+  | { ok: false; error: string }
+> {
+  const result = await paystackDvaRequest<Array<{ name?: string; code?: string; active?: boolean; country?: string }>>(
+    secretKey,
+    '/bank?country=nigeria&perPage=200',
+    'GET',
+  );
+  if (!result.ok) return result;
+  return {
+    ok: true,
+    banks: result.data
+      .filter((bank) => Boolean(bank.name && bank.code) && bank.active !== false)
+      .map((bank) => ({ name: bank.name!, code: String(bank.code!) }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
 export interface PaystackDvaProvider {
   name: string;
   slug: string;
