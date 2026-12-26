@@ -3,80 +3,14 @@ interface Env {
   BACKEND_ORIGIN?: string;
 }
 
-const HIGH_TRAFFIC_MESSAGE = "High traffic, please try again in a few seconds";
 const RETRY_DELAYS_MS = [1000, 2000, 4000] as const;
-const MAX_REQUESTS_PER_MINUTE = 10;
-const THROTTLE_WINDOW_MS = 60_000;
-const MAX_QUEUE_SIZE = 50;
-
-interface QueueJob<T> {
-  run: () => Promise<T>;
-  resolve: (value: T) => void;
-  reject: (reason?: unknown) => void;
-}
-
-// Per-isolate in-memory sliding-window throttle (max 10 upstream calls / minute)
-const requestTimestamps: number[] = [];
-const pendingQueue: Array<QueueJob<Response>> = [];
-let drainingQueue = false;
-
-// Deduplicate simultaneous identical in-flight verification requests inside this isolate
+// Deduplicate simultaneous identical in-flight verification requests inside this isolate.
+// Durable traffic controls belong at the edge/backend limiter, not in a per-isolate queue
+// that makes unrelated customers wait behind one another.
 const inFlightVerifications = new Map<string, Promise<Response>>();
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function pruneWindow(now: number): void {
-  while (requestTimestamps.length > 0 && now - requestTimestamps[0] >= THROTTLE_WINDOW_MS) {
-    requestTimestamps.shift();
-  }
-}
-
-function drainQueue(): void {
-  if (drainingQueue) return;
-  drainingQueue = true;
-
-  const step = async (): Promise<void> => {
-    while (pendingQueue.length > 0) {
-      const now = Date.now();
-      pruneWindow(now);
-
-      if (requestTimestamps.length >= MAX_REQUESTS_PER_MINUTE) {
-        const waitMs = Math.max(50, THROTTLE_WINDOW_MS - (now - requestTimestamps[0]) + 25);
-        await sleep(waitMs);
-        continue;
-      }
-
-      const job = pendingQueue.shift();
-      if (!job) break;
-      requestTimestamps.push(Date.now());
-      // Run upstream call without blocking the next slot once dispatched inside the window
-      job.run().then(job.resolve, job.reject);
-    }
-    drainingQueue = false;
-  };
-
-  void step();
-}
-
-function enqueueThrottled(run: () => Promise<Response>): Promise<Response> {
-  const now = Date.now();
-  pruneWindow(now);
-
-  if (requestTimestamps.length < MAX_REQUESTS_PER_MINUTE && pendingQueue.length === 0) {
-    requestTimestamps.push(now);
-    return run();
-  }
-
-  if (pendingQueue.length >= MAX_QUEUE_SIZE) {
-    return Promise.resolve(jsonError(HIGH_TRAFFIC_MESSAGE, 429, { "x-sv-retries-exhausted": "1" }));
-  }
-
-  return new Promise<Response>((resolve, reject) => {
-    pendingQueue.push({ run, resolve, reject });
-    drainQueue();
-  });
 }
 
 function jsonError(message: string, status: number, extraHeaders: Record<string, string> = {}): Response {
@@ -107,10 +41,12 @@ async function fetchWithRetry(
   method: string,
   headers: Headers,
   bodyBuffer: ArrayBuffer | undefined,
+  retrySafe: boolean,
 ): Promise<Response> {
   let lastStatus = 503;
+  const maxAttempts = retrySafe ? RETRY_DELAYS_MS.length + 1 : 1;
 
-  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       const upstreamRequest = new Request(url, {
         method,
@@ -120,25 +56,32 @@ async function fetchWithRetry(
       });
 
       const response = await fetch(upstreamRequest);
-      if (!isRetryableStatus(response.status)) {
+      // Never replay a mutation unless the endpoint explicitly guarantees idempotency.
+      // Preserve the backend's original HTTP status and message for all non-idempotent calls.
+      if (!retrySafe || !isRetryableStatus(response.status)) {
         return response;
       }
 
       lastStatus = response.status;
-      if (attempt === RETRY_DELAYS_MS.length) {
-        return jsonError(HIGH_TRAFFIC_MESSAGE, lastStatus, { "x-sv-retries-exhausted": "1" });
+      if (attempt === maxAttempts - 1) {
+        return jsonError("SmartVarfy API is temporarily unavailable. Please try again shortly.", lastStatus, { "x-sv-retries-exhausted": "1" });
       }
     } catch {
       lastStatus = 503;
-      if (attempt === RETRY_DELAYS_MS.length) {
-        return jsonError(HIGH_TRAFFIC_MESSAGE, 503, { "x-sv-retries-exhausted": "1" });
+      if (!retrySafe) {
+        return jsonError("Could not connect to the SmartVarfy API. Please try again shortly.", 503, { "x-sv-retries-exhausted": "1" });
+      }
+      if (attempt === maxAttempts - 1) {
+        return jsonError("SmartVarfy API is temporarily unavailable. Please try again shortly.", 503, { "x-sv-retries-exhausted": "1" });
       }
     }
 
-    await sleep(RETRY_DELAYS_MS[attempt]);
+    if (attempt < RETRY_DELAYS_MS.length) {
+      await sleep(RETRY_DELAYS_MS[attempt]);
+    }
   }
 
-  return jsonError(HIGH_TRAFFIC_MESSAGE, lastStatus, { "x-sv-retries-exhausted": "1" });
+  return jsonError("SmartVarfy API is temporarily unavailable. Please try again shortly.", lastStatus, { "x-sv-retries-exhausted": "1" });
 }
 
 export default {
@@ -198,11 +141,9 @@ export default {
       const isPublicServices = incoming.pathname === "/api/services";
       const method = request.method.toUpperCase();
       const isVtuPurchase = method === "POST" && incoming.pathname === "/api/customer/vtu/purchase";
-      const isThrottledVerification =
-        (method === "POST" && incoming.pathname === "/api/customer/verifications") ||
-        incoming.pathname.startsWith("/api/v1/");
-
-      // Never throttle or delay health probes, Paystack webhooks, login/session routes, service catalog reads, or VTU purchases.
+      // Never delay health probes, Paystack webhooks, login/session routes, service catalog reads, or VTU purchases.
+      // Per-isolate global queues are intentionally avoided: one customer's traffic must not
+      // hold unrelated users' NIN/VTU/API calls. Endpoint-specific backend limiters remain active.
       // Never auto-retry VTU purchase POSTs to prevent duplicate upstream orders.
       if (isHealth || isWebhook || isAuth || isPublicServices || isVtuPurchase) {
         const directRequest = new Request(target.toString(), {
@@ -218,14 +159,30 @@ export default {
       const bodyBuffer =
         method === "GET" || method === "HEAD" ? undefined : await request.arrayBuffer();
 
-      const executeUpstream = () =>
-        isThrottledVerification
-          ? enqueueThrottled(() => fetchWithRetry(target.toString(), method, headers, bodyBuffer))
-          : fetchWithRetry(target.toString(), method, headers, bodyBuffer);
-
-      // Collapse simultaneous duplicate verification POSTs inside the same isolate
       const isVerificationPost =
         method === "POST" && incoming.pathname === "/api/customer/verifications" && bodyBuffer;
+      let hasVerificationIdempotencyKey = false;
+      if (isVerificationPost && bodyBuffer) {
+        try {
+          const parsedBody = JSON.parse(new TextDecoder().decode(bodyBuffer)) as { idempotencyKey?: unknown };
+          hasVerificationIdempotencyKey =
+            typeof parsedBody.idempotencyKey === "string" && parsedBody.idempotencyKey.trim().length >= 8;
+        } catch {
+          hasVerificationIdempotencyKey = false;
+        }
+      }
+      // GET/HEAD are safe to retry. Verification POST is retryable only with the server's
+      // required idempotency key. All other mutations are single-attempt to prevent duplicate
+      // wallet, payment, admin, and provider actions when an upstream response is lost.
+      const retrySafe =
+        method === "GET" ||
+        method === "HEAD" ||
+        (Boolean(isVerificationPost) && hasVerificationIdempotencyKey);
+
+      const executeUpstream = () =>
+        fetchWithRetry(target.toString(), method, headers, bodyBuffer, retrySafe);
+
+      // Collapse simultaneous duplicate verification POSTs inside the same isolate
       if (isVerificationPost) {
         const authFingerprint = headers.get("authorization") || headers.get("cookie") || "anon";
         const bodyText = new TextDecoder().decode(bodyBuffer);

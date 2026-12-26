@@ -76,12 +76,13 @@ router.get('/services', async (_req, res) => {
       const hubbuDefaultReady =
         provider.providerName.trim().toLowerCase() === 'hubbu' &&
         (providerOperation === 'nin.verify' || providerOperation === 'bvn.verify');
+      const isProduction = process.env['NODE_ENV'] === 'production';
       const hasLiveCredentials =
-        provider.environment === 'mock' || (!provider.keyMissingInLiveMode && Boolean(provider.apiKey));
+        provider.environment !== 'mock' && !provider.keyMissingInLiveMode && Boolean(provider.apiKey);
       return {
         ...rest,
         isProviderReady:
-          provider.environment === 'mock' ||
+          (!isProduction && provider.environment === 'mock') ||
           (hasLiveCredentials &&
             (hubbuDefaultReady ||
               Boolean(provider.endpointMappings[providerOperation]?.path?.trim().startsWith('/')))),
@@ -1606,6 +1607,13 @@ router.post('/customer/wallet/initialize-funding', requireAuth, async (req: Auth
     }
 
     const paystack = await getPaystackConfig();
+    if (process.env['NODE_ENV'] === 'production' && paystack.mode !== 'live_configured') {
+      res.status(503).json({
+        error: 'Wallet funding is temporarily unavailable until live Paystack credentials are configured.',
+        code: 'LIVE_PAYMENT_GATEWAY_REQUIRED',
+      });
+      return;
+    }
     if (paystack.keyNeedsResave) {
       res.status(503).json({
         error:
@@ -1825,6 +1833,13 @@ router.post('/customer/wallet/verify-paystack', requireAuth, async (req: AuthReq
 
   try {
     const paystack = await getPaystackConfig();
+    if (process.env['NODE_ENV'] === 'production' && paystack.mode !== 'live_configured') {
+      res.status(503).json({
+        error: 'Live Paystack credentials are required before production deposits can be verified.',
+        code: 'LIVE_PAYMENT_GATEWAY_REQUIRED',
+      });
+      return;
+    }
     if (!paystack.secretKey) {
       res.status(503).json({
         error: paystack.keyNeedsResave
@@ -1987,6 +2002,13 @@ router.post('/customer/wallet/reconcile-pending', requireAuth, async (req: AuthR
 // Sandbox-only confirmation endpoint (strictly disabled when Paystack secret key is configured)
 router.post('/customer/wallet/sandbox-confirm', requireAuth, async (req: AuthRequest, res) => {
   const paystack = await getPaystackConfig();
+  if (process.env['NODE_ENV'] === 'production') {
+    res.status(403).json({
+      error: 'Sandbox wallet funding is disabled in production. Configure live Paystack and complete a verified checkout.',
+      code: 'SANDBOX_DISABLED_IN_PRODUCTION',
+    });
+    return;
+  }
   if (paystack.mode === 'live_configured') {
     res.status(403).json({
       error: 'Sandbox confirmation is disabled while Paystack is configured. Complete Paystack checkout to fund your wallet.',

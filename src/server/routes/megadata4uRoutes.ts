@@ -31,8 +31,8 @@ export const MEGADATA4U_MODULES = [
   { key: 'airtime', name: 'Airtime Top-up', detail: 'Instant VTU recharge across all 4 networks', state: 'Connected (live)' },
   { key: 'cable', name: 'Cable TV', detail: 'DStv, GOtv and Startimes validation & subscription', state: 'Connected (live)' },
   { key: 'electricity', name: 'Electricity', detail: 'DisCo meter validation & bill payment', state: 'Connected (live)' },
-  { key: 'education', name: 'Result Checker PINs', detail: 'WAEC, NECO and NABTEB instant PIN orders', state: 'Connected (live)' },
-  { key: 'history', name: 'Transaction History', detail: 'Data, airtime, electricity, cable and exam PIN logs', state: 'Connected (live)' },
+  { key: 'education', name: 'Result Checker PINs', detail: 'WAEC, NECO and NABTEB PIN orders; awaiting confirmed provider endpoint documentation', state: 'Coming soon' },
+  { key: 'history', name: 'Transaction History', detail: 'Data, airtime, electricity and cable transaction logs', state: 'Connected (live)' },
   { key: 'recharge_card', name: 'Recharge Card Printing', detail: 'Reseller airtime e-PIN catalog', state: 'Coming soon' },
   { key: 'sms', name: 'Bulk SMS', detail: 'Automated SMS delivery', state: 'Coming soon' },
 ] as const;
@@ -100,7 +100,15 @@ router.get('/status', requireAdmin('api_config:manage'), (_req, res) => {
     accountEndpointConfigured: isSafeRelativeEndpointPath(cfg.accountEndpointPath),
     accountEndpointPath: cfg.accountEndpointPath,
     purchasesEnabled: cfg.configured && Boolean(cfg.validBaseUrl),
-    modules: MEGADATA4U_MODULES,
+    connectionStatus: cfg.configured && Boolean(cfg.validBaseUrl) ? 'configured_not_verified' : 'not_configured',
+    modules: MEGADATA4U_MODULES.map((module) => {
+      if (module.state === 'Coming soon') return module;
+      const configured = cfg.configured && Boolean(cfg.validBaseUrl);
+      return {
+        ...module,
+        state: configured ? 'Configured — connection not verified' : 'Not configured',
+      };
+    }),
   });
 });
 

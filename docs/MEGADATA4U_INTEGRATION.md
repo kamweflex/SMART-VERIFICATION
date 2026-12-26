@@ -1,6 +1,6 @@
 # Megadata4u integration guide
 
-Status: **Live customer & admin integration connected.** Customers can buy Data Bundles, Airtime (VTU), Cable TV (GOtv/DStv/Startimes), Electricity (Prepaid/Postpaid), and Exam PINs (WAEC/NECO/NABTEB) directly from their SmartVarfy wallet with 4-digit Transaction PIN verification, idempotency protection, atomic wallet locking, and automatic refunds on definitive failed orders.
+Status: **Live integration for data, airtime, cable TV, and electricity; result-checker PINs are Coming Soon.** Result-checker PIN purchases remain disabled until Megadata4u confirms the official endpoint and response contract. Do not enable customer charging based only on an assumed `/api/epin/` endpoint.
 
 ## Server-side environment variables
 Configure strictly in **Settings → Secrets** (never in `VITE_*`, browser code, Android assets, or Git):
@@ -21,10 +21,10 @@ Configure strictly in **Settings → Secrets** (never in `VITE_*`, browser code,
 - `GET /api/customer/vtu/catalog` — live plans/prices (never leaks admin balance/email/token)
 - `GET /api/customer/vtu/validate-iuc` — Cable TV smart card / IUC validation
 - `GET /api/customer/vtu/validate-meter` — Electricity meter validation
-- `POST /api/customer/vtu/purchase` — PIN-verified, idempotent purchase with server-derived pricing and atomic wallet debit/refund
+- `POST /api/customer/vtu/purchase` — PIN-verified, idempotent purchase with server-derived pricing and atomic wallet debit/refund; result-checker PIN orders return `SERVICE_COMING_SOON` before any wallet reservation
 - `GET /api/customer/vtu/history` — signed-in customer's VTU orders and refunds
 
 ## Safety rules
-- Prices for data plans, cable packages, and exam PINs are always looked up from Megadata4u's live catalog on the server—browser-supplied prices are never trusted.
+- Prices for data plans and cable packages are always looked up from Megadata4u's live catalog on the server—browser-supplied prices are never trusted. Result-checker PINs are not offered or charged until their provider contract is confirmed.
 - Outbound purchases are never auto-retried; ambiguous network timeouts stay `pending` instead of risking double charges or premature refunds.
 - SmartVarfy customer wallet, Paystack deposits, Dedicated Virtual Accounts, and Hubbu identity verification remain intact and separate from the Megadata4u provider wallet.

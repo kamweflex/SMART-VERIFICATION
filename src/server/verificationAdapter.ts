@@ -1220,6 +1220,24 @@ export async function executeVerificationRequest(
   }
 
   if (config.environment === 'mock') {
+    // Synthetic identity records are for development only. Never let a production
+    // deployment charge customers for mock NIN/BVN/CAC data if live provider setup
+    // is missing or was accidentally switched to mock mode.
+    if (process.env['NODE_ENV'] === 'production') {
+      return {
+        outcome: 'failed',
+        environment: 'mock',
+        isMockResult: true,
+        httpStatus: 503,
+        endpointPath: '/mock/disabled-in-production',
+        durationMs: 0,
+        providerReference: null,
+        providerStatus: 'LIVE_PROVIDER_NOT_CONFIGURED',
+        errorCode: 'PROVIDER_NOT_CONFIGURED',
+        errorMessage: 'Live identity verification is not configured. No charge was made; please contact support.',
+        rawRedactedForLog: { mode: 'mock', blocked: true, reason: 'production_requires_live_provider' },
+      };
+    }
     return runMockAdapter(input);
   }
 

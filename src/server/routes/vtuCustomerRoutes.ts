@@ -165,7 +165,7 @@ router.get('/catalog', requireAuth, async (req: AuthRequest, res) => {
     discos: DISCO_LIST,
     dataPlans,
     cablePlans,
-    examPrices,
+    examPrices: {},
     airtimePercentages: catResult.catalog.airtimePercentages,
     pricingRules: {
       airtimePercent: pricing.airtimePercent,
@@ -290,6 +290,18 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
 
   const userId = req.authUser!.id;
   const input = parsed.data;
+
+  // Do not expose or charge for result-checker PIN orders until the provider confirms
+  // the official endpoint contract. This is deliberately blocked before wallet reservation.
+  if (input.serviceType === 'exam') {
+    res.status(503).json({
+      error: 'Result Checker PINs are coming soon while the provider API contract is being confirmed.',
+      code: 'SERVICE_COMING_SOON',
+      charged: false,
+    });
+    return;
+  }
+
   const debitIdempotencyKey = `vtu:${userId}:${input.idempotencyKey}`;
 
   // Check for duplicate submission before touching provider or wallet.
@@ -444,25 +456,8 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       serviceFeeKobo: pricing.electricityFeeKobo,
     };
   } else {
-    const cat = await fetchMegadata4uCatalog(false);
-    if (!cat.ok || !cat.catalog) {
-      res.status(502).json({ error: 'Service is temporarily busy. Please try again in a few minutes.' });
-      return;
-    }
-    const exam = cat.catalog.examPrices[input.examName];
-    if (!exam) {
-      res.status(400).json({ error: `${input.examName} exam PIN is currently unavailable.` });
-      return;
-    }
-    const unitKobo = computeExamSellingPriceKobo(pricing, input.examName, exam.priceKobo).priceKobo;
-    chargeKobo = unitKobo * input.quantity;
-    endpointPath = '/api/epin/';
-    providerPayload = {
-      exam_name: input.examName,
-      quantity: input.quantity,
-    };
-    description = `${input.examName} Exam PIN x${input.quantity}`;
-    metaDetails = { ...metaDetails, examName: input.examName, quantity: input.quantity };
+    res.status(400).json({ error: 'Unsupported VTU service type.', code: 'UNSUPPORTED_SERVICE_TYPE', charged: false });
+    return;
   }
 
   const orderReference = generateReference('WAL');
