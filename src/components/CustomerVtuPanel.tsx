@@ -432,7 +432,7 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
           { id: 'airtime', label: 'Airtime', imageSrc: '/assets/services/airtime.png' },
           { id: 'cable', label: 'Cable TV', imageSrc: '/assets/services/cable.png' },
           { id: 'electricity', label: 'Electricity', imageSrc: '/assets/services/electricity.png' },
-          { id: 'exam', label: 'Exam PINs', imageSrc: '/assets/services/exam.png' },
+          { id: 'exam', label: 'Exam PINs · Coming Soon', imageSrc: '/assets/services/exam.png' },
           { id: 'history', label: `My Orders (${orders.length})`, imageSrc: '/assets/services/vtu-orders.png' },
         ] as const).map((item) => {
           const active = subTab === item.id;
@@ -782,6 +782,12 @@ export const CustomerVtuPanel: React.FC<CustomerVtuPanelProps> = ({
             )}
 
             {subTab === 'exam' && (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
+                <h3 className="font-display text-lg font-bold">Result Checker PINs are coming soon</h3>
+                <p className="mt-2 text-sm leading-6">WAEC, NECO and NABTEB PIN purchases will be enabled after Megadata4u confirms the official endpoint and response format. This service is not accepting payments yet.</p>
+              </div>
+            )}
+            {subTab === 'exam' && false && (
               <div className="space-y-4">
                 <div>
                   <label className="text-xs font-semibold text-slate-700">Exam body</label>
