@@ -434,6 +434,15 @@ export async function ensureSystemSeeded(): Promise<void> {
           .onConflictDoNothing({ target: verificationServices.code });
       }
 
+      // Explicitly enable BVN Verification for SmartVarfy customers. Existing
+      // production rows are not changed by onConflictDoNothing above, so make
+      // the requested service activation effective for already-seeded databases.
+      // This does not alter pricing, provider credentials, or other BVN services.
+      await db
+        .update(verificationServices)
+        .set({ isEnabled: true, updatedAt: new Date() })
+        .where(eq(verificationServices.code, 'bvn_verify'));
+
       // Safely retire the removed generic placeholder slot if present
       await db
         .update(verificationServices)
