@@ -456,25 +456,8 @@ router.post('/purchase', requireAuth, vtuPurchaseLimiter, async (req: AuthReques
       serviceFeeKobo: pricing.electricityFeeKobo,
     };
   } else {
-    const cat = await fetchMegadata4uCatalog(false);
-    if (!cat.ok || !cat.catalog) {
-      res.status(502).json({ error: 'Service is temporarily busy. Please try again in a few minutes.' });
-      return;
-    }
-    const exam = cat.catalog.examPrices[input.examName];
-    if (!exam) {
-      res.status(400).json({ error: `${input.examName} exam PIN is currently unavailable.` });
-      return;
-    }
-    const unitKobo = computeExamSellingPriceKobo(pricing, input.examName, exam.priceKobo).priceKobo;
-    chargeKobo = unitKobo * input.quantity;
-    endpointPath = '/api/epin/';
-    providerPayload = {
-      exam_name: input.examName,
-      quantity: input.quantity,
-    };
-    description = `${input.examName} Exam PIN x${input.quantity}`;
-    metaDetails = { ...metaDetails, examName: input.examName, quantity: input.quantity };
+    res.status(400).json({ error: 'Unsupported VTU service type.', code: 'UNSUPPORTED_SERVICE_TYPE', charged: false });
+    return;
   }
 
   const orderReference = generateReference('WAL');
