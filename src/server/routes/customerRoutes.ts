@@ -1417,33 +1417,8 @@ router.get('/customer/wallet/dedicated-account/providers', requireAuth, async (_
 // they are deliberately not persisted in SmartVarfy.
 router.post('/customer/wallet/dedicated-account/request', requireAuth, async (req: AuthRequest, res) => {
   const schema = z.object({
-    preferredBank: z.string().min(2).max(80),
     bvn: z.string().regex(/^\d{11}$/, 'Enter a valid 11-digit BVN.'),
-    accountNumber: z.string().trim().optional().transform((v) => (v ? v : undefined)),
-    bankCode: z.string().trim().optional().transform((v) => (v ? v : undefined)),
     consentAccepted: z.literal(true),
-  }).superRefine((val, ctx) => {
-    const hasAcc = Boolean(val.accountNumber);
-    const hasCode = Boolean(val.bankCode);
-    if (hasAcc !== hasCode) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Provide both your 10-digit linked bank account number and bank code, or leave both blank to try BVN only.',
-      });
-      return;
-    }
-    if (val.accountNumber && !/^\d{10}$/.test(val.accountNumber)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Linked bank account number must be 10 digits.',
-      });
-    }
-    if (val.bankCode && !/^\d{3,10}$/.test(val.bankCode)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Bank code must be 3 to 10 digits.',
-      });
-    }
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -1464,8 +1439,11 @@ router.post('/customer/wallet/dedicated-account/request', requireAuth, async (re
       res.status(502).json({ error: providers.error });
       return;
     }
-    if (!providers.providers.some((provider) => provider.slug === parsed.data.preferredBank)) {
-      res.status(400).json({ error: 'That transfer bank is not currently available from Paystack.' });
+    // Choose the first provider Paystack currently advertises. The customer no longer
+    // has to understand or select a receiving bank; Paystack assigns the account.
+    const preferredBank = providers.providers[0]?.slug;
+    if (!preferredBank) {
+      res.status(502).json({ error: 'Paystack has no available dedicated-account bank providers right now.' });
       return;
     }
 
@@ -1500,11 +1478,11 @@ router.post('/customer/wallet/dedicated-account/request', requireAuth, async (re
     if (existing) {
       await db.update(dedicatedVirtualAccounts).set({
         status: 'pending', failureReason: null, accountNumber: null, accountName: null,
-        bankName: null, bankSlug: parsed.data.preferredBank, updatedAt: new Date(),
+        bankName: null, bankSlug: preferredBank, updatedAt: new Date(),
       }).where(eq(dedicatedVirtualAccounts.userId, userId));
     } else {
       await db.insert(dedicatedVirtualAccounts).values({
-        userId, provider: 'paystack', status: 'pending', bankSlug: parsed.data.preferredBank,
+        userId, provider: 'paystack', status: 'pending', bankSlug: preferredBank,
       });
     }
 
@@ -1514,7 +1492,7 @@ router.post('/customer/wallet/dedicated-account/request', requireAuth, async (re
       firstName,
       lastName,
       phone: user.phone,
-      preferredBank: parsed.data.preferredBank,
+      preferredBank,
       bvn: parsed.data.bvn,
       ...(parsed.data.accountNumber && parsed.data.bankCode
         ? { accountNumber: parsed.data.accountNumber, bankCode: parsed.data.bankCode }
