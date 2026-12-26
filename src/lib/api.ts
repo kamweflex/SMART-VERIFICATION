@@ -93,6 +93,7 @@ export async function apiRequest<T = unknown>(
   });
 
   const targetUrl = resolveApiUrl(path);
+  const isVtuPurchase = method === 'POST' && /\/api\/customer\/vtu\/purchase(?:[?#]|$)/i.test(path);
 
   try {
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -139,13 +140,29 @@ export async function apiRequest<T = unknown>(
         if (err instanceof ApiError) {
           throw err;
         }
-        // Network / connection failure: retry with exponential backoff (1s, 2s, 4s)
+        // A fetch/network failure has no HTTP response, so it cannot reliably be called
+        // "high traffic". Log safe request diagnostics without request bodies, PINs, or tokens.
         if (attempt < maxRetries) {
           retryOptions.onRetry?.(attempt + 1, maxRetries, 'Please wait, verifying...');
           await sleep(RETRY_DELAYS_MS[attempt]);
           continue;
         }
         finishActivity(false);
+        const errorName = err instanceof Error ? err.name : 'UnknownError';
+        console.error('[SmartVarfy API] Network request failed before receiving an HTTP response', {
+          endpoint: path.split('?')[0],
+          method,
+          status: null,
+          errorName,
+          isVtuPurchase,
+        });
+        if (isVtuPurchase) {
+          throw new ApiError(
+            'Could not connect to the VTU purchase service. Check Virtual Purchases history before trying again; do not resubmit while the order status is unknown.',
+            503,
+            { code: 'VTU_NETWORK_OUTCOME_UNKNOWN' },
+          );
+        }
         throw new ApiError(HIGH_TRAFFIC_MESSAGE, 503);
       }
     }
