@@ -100,7 +100,15 @@ router.get('/status', requireAdmin('api_config:manage'), (_req, res) => {
     accountEndpointConfigured: isSafeRelativeEndpointPath(cfg.accountEndpointPath),
     accountEndpointPath: cfg.accountEndpointPath,
     purchasesEnabled: cfg.configured && Boolean(cfg.validBaseUrl),
-    modules: MEGADATA4U_MODULES,
+    connectionStatus: cfg.configured && Boolean(cfg.validBaseUrl) ? 'configured_not_verified' : 'not_configured',
+    modules: MEGADATA4U_MODULES.map((module) => {
+      if (module.state === 'Coming soon') return module;
+      const configured = cfg.configured && Boolean(cfg.validBaseUrl);
+      return {
+        ...module,
+        state: configured ? 'Configured — connection not verified' : 'Not configured',
+      };
+    }),
   });
 });
 
